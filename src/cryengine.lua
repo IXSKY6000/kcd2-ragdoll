@@ -22,9 +22,9 @@ aliases("pelvis","pelvis hips hip")
 aliases("head","head head1")
 aliases("neck","neck neck1")
 local limbNames = {
-    hip="thigh upleg upperleg", knee="calf leg lowerleg shin",
+    hip="thigh upleg upperleg hip", knee="calf leg lowerleg shin knee",
     ankle="foot ankle", toe="toe0 toe toes toebase",
-    shoulder="upperarm arm", elbow="forearm lowerarm elbow", hand="hand wrist"
+    shoulder="upperarm arm shoulder", elbow="forearm lowerarm elbow", hand="hand wrist"
 }
 for key, words in pairs(limbNames) do
     for word in string.gmatch(words,"%S+") do
@@ -77,7 +77,7 @@ local function readPose(e,s)
     p.pelvis = p.pelvis or center or add(root,mul(up,0.92))
     p.head = head or add(p.pelvis,mul(up,0.65))
     p.chest = p.chest or mix(p.pelvis,p.head,0.55)
-    return p,spin
+    return p,spin,center
 end
 
 local function probe(e,point,depth)
@@ -89,7 +89,7 @@ local function probe(e,point,depth)
 end
 
 local function contact(e,s,p,v)
-    local hit,err = probe(e,p.chest,60*SU)
+    local hit,err = probe(e,p.chest,1.85)
     if err then s.probeError=err end
     if hit==nil then return v.z > -2,false,nil end
     local function floor(h)
@@ -110,7 +110,7 @@ local function boneVelocity(e,s,key,fallback)
 end
 
 local function simulate(e,s,now,dt,output)
-    local p,spin = readPose(e,s)
+    local p,spin,center = readPose(e,s)
     if not p then return false end
     local velocity = vector(optional(e,"GetVelocity")) or zero
     if s.previous and dot(velocity,velocity)<1e-8 then
@@ -122,11 +122,22 @@ local function simulate(e,s,now,dt,output)
     if s.synthetic then height=nil end
     local water
     if (s.air or not ground) and CryAction and CryAction.GetWaterInfo then
-        water=CryAction.GetWaterInfo(p.pelvis)
+        local ok,level=pcall(CryAction.GetWaterInfo,p.pelvis)
+        if ok then water=level end
+    end
+    -- Sample each ankle separately and also the proposed landing spot.
+    -- A missed ray must never turn into an invisible supporting plane.
+    local function floorAt(point)
+        local origin=add(point,mul(up,0.28))
+        local hit=probe(e,origin,0.88)
+        if hit and (not hit.normal or hit.normal.z>=0.58) then
+            if type(hit.dist)=="number" then return origin.z-hit.dist end
+            if vector(hit.pos) then return hit.pos.z end
+        end
     end
     local frame = {
         now=now, dt=dt, pos=p, spin=spin, velocity=velocity,
-        chestVz=boneVelocity(e,s,"chest",velocity).z,
+        center=center, floorAt=floorAt,
         ground=ground, height=height, contact=impact, wet=type(water)=="number" and water>p.pelvis.z
     }
     return Fedh.step(s,frame,output)

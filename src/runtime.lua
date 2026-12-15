@@ -72,7 +72,8 @@ local function observe(e,now,fresh)
     local crossed=hp and hp<=0 and old.hp and old.hp>0 and source==old.source
     if state~="dead" and not crossed then return end
     live[id]=nil
-    local hit=old.hitTime and now-old.hitTime<0.35 and old.hit or nil
+    local recent=old.hitTime and now-old.hitTime<0.55
+    local hit=recent and old.hit or nil
     local front=vector(optional(e,"GetDirectionVector")) or vec(0,1,0)
     local velocity=vector(optional(e,"GetVelocity")) or zero
     if length(flat(velocity))<0.01 then velocity=old.velocity or zero end
@@ -81,29 +82,50 @@ local function observe(e,now,fresh)
     s.residual={}
     active[id]=s
     stats.started=stats.started+1
+    s.hitPart=recent and old.hitPart or nil
+    s.number=stats.started
+    s.joints,stats.joints=rig(e)
+    -- Store the hit in the still-animated pose before a profile switch can
+    -- move the skeleton. Never let a failed optional sample block the switch.
+    if hit or s.hitPart then
+        local ok,p=pcall(readPose,e,s)
+        if ok and p then pcall(locateHit,s,p) end
+    end
     local before=profileOf(e.actor)
     local method=transition(e,s,1)
     s.nextStage=2
     local reason=crossed and "0 PV" or "IsDead"
     if not lastNotice or now-lastNotice>0.6 then
+        s.showProfile=true
         notice(reason.." | "..method)
         lastNotice=now
     end
     log(string.format("Chute #%d, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s, impact=%s",
         stats.started,reason,tostring(old.hp),tostring(hp),tostring(source),
         tostring(before),method,tostring(hit~=nil)))
-    s.joints,stats.joints=rig(e)
-    s.number=stats.started
-    log(string.format("Squelette : %d os reconnus, %s",stats.joints,s.running and "course" or "ressorts"))
+    log(string.format("Squelette %d os, pieds=%s, mains=%s",stats.joints,
+        tostring(s.joints.Lankle~=nil and s.joints.Rankle~=nil),
+        tostring(s.joints.Lhand~=nil and s.joints.Rhand~=nil)))
 end
 
 -- Check once on the next timer after OnHit, before the next 100 ms scan.
 -- Retain neither the engine's hit object nor an entity across save loads.
 local function scheduleImpact(hit)
-    local target=hit and hit.target
-    local entry=target and live[target.id]
+    if not hit then return end
+    local id=hit.target and hit.target.id or hit.targetId
+    if not id then return end
+    local pos=vector(hit.pos) or vector(hit.hitPos)
+    local part=hit.ipart or hit.partId
+    if type(part)~="number" or part<0 then part=nil end
+    local now=nowSeconds()
+    local s=active[id]
+    if s and now-s.start<=0.25 and (pos or part) and not (s.anchor and s.anchor.measured) then
+        s.hit,s.hitPart,s.anchor,s.side=pos,part,nil,nil
+        return
+    end
+    local entry=live[id]
     if not entry then return end
-    entry.hit,entry.hitTime=vector(hit.pos),nowSeconds()
+    entry.hit,entry.hitPart,entry.hitTime=pos,part,now
     if entry.queued then return end
     local token=generation
     Script.SetTimer(1,function()
@@ -198,7 +220,7 @@ local function advance(id,s,now)
         local reading=v and string.format("%.1f m/s",v.z) or "inconnue"
         local profile=profileOf(e.actor) or "inconnu"
         log("profil="..profile..", vitesse verticale mesuree="..reading)
-        if not lastNotice or now-lastNotice>=0.15 then
+        if s.showProfile or not lastNotice or now-lastNotice>=0.15 then
             notice("profil "..profile.." | vz "..reading.." | "..(s.mode or "attente"))
             lastNotice=now
         end
@@ -211,17 +233,16 @@ local function advance(id,s,now)
     s.mass=type(mass)=="number" and mass>0 and clamp(mass,35,110) or 80
     local minimum=type(mass)=="number" and clamp(mass,0,110)*0.041 or 0
     local residual={}
-    local function apply(key,point,impulse,channel,balance)
+    local function apply(key,point,impulse,channel)
         if not e.AddImpulse then return end
-        local gain=balance and 1 or scale
         local pending=s.residual[channel]
         if pending and dot(pending,impulse)>0 then impulse=add(impulse,pending) end
         local n=length(impulse)
-        if n*gain<minimum then
+        if n*scale<minimum then
             residual[channel]=impulse
         elseif n>0.015 and n<100 and vector(point) then
             local joint=s.joints[key]
-            e:AddImpulse(joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*gain)
+            e:AddImpulse(joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*scale)
             stats.impulses=stats.impulses+1
         end
     end
@@ -234,24 +255,40 @@ local function advance(id,s,now)
         s.joints=nil
         return age<0.3
     end
-    -- Some bodies ignore impulses immediately after changing profile. Use
-    -- the TEST velocity binding once, only for a stalled, upright first step.
-    if not s.assessed and age>=0.15 then
-        s.assessed=true
-        local v=s.motion
-        if keep and age<0.30 and s.mode=="titube" and v and length(flat(v))<0.12
-            and v.z<=0 and v.z> -1 then
-            local step=add(mul(s.travel,0.55),mul(s.right,0.16*s.side))
-            step.z=v.z
-            if request(e,"SetVelocity",step) then log("Premier pas horizontal") end
+    if s.wake then
+        request(e,"AwakePhysics",1)
+        s.wake=nil
+    end
+    if s.restartSpin then
+        if request(e,"SetVelocityEx",s.motion,mul(s.restartSpin,scale)) then
+            log("Relance du roulis #"..s.number)
         end
+        s.restartSpin=nil
+    end
+    if s.anchor and s.reportedAnchor~=s.anchor then
+        s.reportedAnchor=s.anchor
+        local target=s.anchor.approx and "os touche" or s.anchor.measured and "impact" or "ventre par defaut"
+        log(string.format("Chute #%d | main=%s | %s | %s-%s",s.number,
+            s.reachSide or "indisponible",target,s.anchor.a,s.anchor.b))
+    end
+    if s.step and s.reportedStep~=s.step then
+        s.reportedStep=s.step
+        log(string.format("Chute #%d | pas vise %d %s | %.2f s",s.number,s.steps,s.step.side,age))
+    end
+    if not keep then
+        local roll=s.rollMax and string.format("%.0f deg",(s.rollMax-s.rollMin)*180/math.pi) or "inconnu"
+        local hand=s.nearest and string.format("%.0f cm",s.nearest*100) or "inconnue"
+        log(string.format("Bilan #%d | pas vises=%d | amplitude=%s | distance main min=%s",
+            s.number,s.steps,roll,hand))
     end
     if s.probeError then warn("sol",s.probeError) end
     if s.mode~=previousMode or not keep then
         local mode=keep and s.mode or "repos"
         log(string.format("Chute #%d | %s | %.2f s",s.number,mode,age))
-        if mode=="sol" and (not lastNotice or now-lastNotice>0.6) then
-            notice("Sol | mouvement 3 s")
+        if mode=="sol" and not s.groundNotice then
+            s.groundNotice=true
+            local hand=s.reachSide and (s.anchor.approx and "os" or s.anchor.measured and "impact" or "ventre") or "indisponible"
+            notice("Sol | pas vises "..s.steps.." | main "..hand)
             lastNotice=now
         end
     end

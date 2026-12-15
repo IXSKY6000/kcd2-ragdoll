@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 # Give each release its own permanent, easy-to-read in-game identifier.
-RELEASE_WORDS = {"0.4.0": "TOMATE"}
+RELEASE_WORDS = {"0.4.0": "TOMATE", "0.5.0": "POIVRON"}
 
 
 def archive(files):
@@ -32,7 +32,7 @@ def build(diagnostic=False, *, flat=False):
     entry = f"Scripts/Mods/{name}.lua"
     source = b"\n".join(
         (ROOT / f"src/{part}.lua").read_bytes()
-        for part in ("controller", "cryengine", "transition", "runtime")
+        for part in ("controller", "balance", "reach", "motion", "cryengine", "transition", "runtime")
     )
     header = (
         'if FedhoriaKCD and FedhoriaKCD.loaded then return end\n'

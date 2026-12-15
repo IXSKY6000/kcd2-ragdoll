@@ -130,70 +130,104 @@ end
 local w=world()
 w.FedhoriaKCD=nil
 local Fedh=setfenv(assert(loadstring(source.."\nreturn Fedh")),w)()
-check("stagger under gravity, then collapse at different weights and tick rates",function()
+check("planted leg loads the floor, swing clears it, no body lift or velocity override",function()
     for _,dt in ipairs({1/30,0.048,0.075}) do
         for _,mass in ipairs({54,80,105}) do
             local s=Fedh.new(0,z,front)
             s.mass=mass
-            local speed=v(0,0,0)
-            local h,distance,minX,maxX=1.30,0,0,0
-            local release
-            for i=1,math.floor(2.5/dt) do
+            local load,lift,seen,first=false,false,false,nil
+            for i=1,math.floor(1.7/dt) do
                 local f=frame(i*dt,true)
-                f.dt,f.velocity,f.chestVz,f.height=dt,speed,speed.z,h
-                f.contact=h<=0.20
+                f.dt,f.velocity,f.height=dt,z,1.3
                 local net=v(0,0,0)
-                Fedh.step(s,f,function(k,p,j,channel,balance)
+                Fedh.step(s,f,function(k,p,j,c)
                     assert(mag(j)<=14.00001)
-                    if balance then assert(s.mode=="titube") end
+                    if c=="Lplant+" and j.z< -3 then load=true end
+                    if c=="Rplant+" and j.z>1 then lift=true end
                     net.x,net.y,net.z=net.x+j.x,net.y+j.y,net.z+j.z
                 end)
-                if s.mode=="chute" and not release then release=f.now end
-                if s.mode=="sol" then break end
-                speed=v(speed.x+net.x/mass,speed.y+net.y/mass,speed.z+net.z/mass-9.81*dt)
-                minX,maxX=math.min(minX,speed.x),math.max(maxX,speed.x)
-                distance=distance+speed.y*dt
-                h=h+speed.z*dt
-                assert(h<=1.301)
+                near(mag(net),0)
+                if s.step then
+                    first=first or s.step.side
+                    seen=seen or first~=s.step.side
+                end
             end
-            assert(release and release>=1 and release<1.65)
-            assert(s.landed and s.landed>release and s.landed<2.1)
-            assert(distance>0.45 and distance<1.25)
-            assert(minX< -0.10 and maxX>0.10)
+            assert(s.mode=="chute" and first=="R" and seen and lift and load)
         end
     end
-    local fast=Fedh.new(0,v(0,3,0),front)
-    assert(fast.running and fast.duration>1.5 and fast.duration<2)
 end)
-check("ground roll is small, mirrored, balanced and fades before the deadline",function()
+check("centre of mass, speed, terrain and a missing foothold change the plan",function()
+    local function plan(x,speed,probe)
+        local s=Fedh.new(0,z,front)
+        local f=frame(0.033,true)
+        f.center,f.velocity=v(x,0,0.97),v(0,speed,0)
+        f.floorAt=probe or function(pt) return pt.y>0.1 and 0.065 or 0 end
+        Fedh.step(s,f,ignore)
+        return s.step
+    end
+    local left,right=plan(-0.15,0),plan(0.15,0.9)
+    assert(left.side=="L" and right.side=="R")
+    assert(right.target.y>left.target.y and right.target.x>0.16)
+    near(right.target.z,0.15)
+    assert(not plan(0,0,function(pt) if pt.y<0.08 then return 0 end end))
+    assert(not plan(0,0,function() return nil end))
+end)
+check("ground roll changes direction under damping with zero net translation",function()
     for _,sign in ipairs({-1,1}) do
-        local s=Fedh.new(0,z,front,v(sign*0.2,0,1.3))
-        local angle,omega,peak=0,0,0
-        local efforts={0,0,0}
-        for i=0,90 do
+        local s=Fedh.new(0,z,front,v(sign*0.18,0.35,0.17))
+        local angle,omega,high,low=0,0,0,0
+        for i=0,96 do
             local f=frame(i/30,true)
             f.contact,f.height=true,0.17
             f.pos.pelvis,f.pos.chest,f.pos.head=v(0,0,0.17),v(0,0.37,0.17),v(0,0.72,0.17)
+            for _,key in ipairs({"Lshoulder","Rshoulder"}) do
+                local r=key=="Lshoulder" and -0.2 or 0.2
+                f.pos[key]=v(r*math.cos(angle),0.50,0.17-r*math.sin(angle))
+            end
             f.spin.chest=v(0,omega,0)
             local torque,net=0,v(0,0,0)
-            local keep=Fedh.step(s,f,function(k,p,j,channel,balance)
-                assert(not balance and f.now>=0.12 and f.now<3)
+            local keep=Fedh.step(s,f,function(k,p,j,channel)
+                assert(f.now>=0.08 and f.now<3.2)
                 net.x,net.y,net.z=net.x+j.x,net.y+j.y,net.z+j.z
                 if channel:match("^roll") then torque=torque+(p.z-0.17)*j.x-p.x*j.z end
-                if k:match("hand") then
-                    local part=math.floor(f.now)+1
-                    efforts[part]=math.max(efforts[part],mag(j))
-                end
             end)
-            assert(keep==(i<90))
+            assert(keep==(i<96))
             near(mag(net),0)
-            omega=omega+torque/2
+            omega=omega*0.90+torque/2.5
             angle=angle+omega/30
-            peak=math.max(peak,sign*angle)
+            high,low=math.max(high,angle*sign),math.min(low,angle*sign)
+            assert(math.abs(angle)<1.50)
         end
-        assert(peak>0.09 and peak<0.30,peak)
-        assert(efforts[1]>efforts[2] and efforts[2]>efforts[3] and efforts[3]>0)
+        assert(high>0.65 and low< -0.55)
     end
+end)
+check("hand tracks the same surface point after translation, fall and rotation",function()
+    local s=Fedh.new(0,z,front,v(0.09,0.115,1.18))
+    local f=frame(0,true)
+    Fedh.step(s,f,ignore)
+    assert(s.anchor.measured and s.reachSide=="R")
+    local function transform(p) return v(1+p.y,0.2+p.z,0.18+p.x) end
+    for key,p in pairs(f.pos) do f.pos[key]=transform(p) end
+    f.now,f.height,f.contact=0.4,0.18,true
+    Fedh.step(s,f,ignore)
+    f.now=0.6
+    f.pos.Rhand=transform(s.hit)
+    Fedh.step(s,f,ignore)
+    near(s.handDistance,0)
+    f.pos.Rhand.x=f.pos.Rhand.x+0.12
+    f.now=0.72
+    local pulling=false
+    Fedh.step(s,f,function(k,p,j,c) if c=="reachR+" and j.x<0 then pulling=true end end)
+    near(s.handDistance,0.12)
+    assert(pulling)
+end)
+check("opposite hand reaches an injured arm and missing data selects the abdomen",function()
+    local s=Fedh.new(0,z,front,v(-0.31,0,1.16))
+    Fedh.step(s,frame(0,true),ignore)
+    assert(s.reachSide=="R" and s.anchor.measured)
+    local fallback=Fedh.new(0,z,front)
+    Fedh.step(fallback,frame(0,true),ignore)
+    assert(not fallback.anchor.measured and fallback.anchor.a=="pelvis")
 end)
 check("early contact, bounce and second landing never restart support or timer",function()
     local s=Fedh.new(0,z,front)
@@ -205,7 +239,7 @@ check("early contact, bounce and second landing never restart support or timer",
     f.ground,f.now,f.contact=true,1.2,true
     Fedh.step(s,f,ignore)
     near(s.landed,0.1)
-    f.now=3.11
+    f.now=3.31
     assert(not Fedh.step(s,f,ignore))
 end)
 check("angular servo gain, opposition, saturation and fade",function()
@@ -236,17 +270,6 @@ check("closed loop reduces a torso angle error without net translation",function
     end
     assert(angle>0.11 and angle<0.22,angle)
 end)
-check("leg springs give opposite impulses when knee bends",function()
-    local s=Fedh.new(0,z,front)
-    Fedh.step(s,frame(0,true),ignore)
-    local f=frame(0.05,true)
-    f.pos.Lankle=v(-0.1,-0.36,0.31)
-    local force={}
-    Fedh.step(s,f,function(k,p,j,c) if c:match("link") or c:match("back") then force[k]=j end end)
-    assert(mag(force.Lhip)>0)
-    near(force.Lhip.z+force.Lknee.z,0)
-    near(mag(force.Rhip),0)
-end)
 check("free fall goes straight to landing without a mid-air step",function()
     local s=Fedh.new(0,z,front)
     local f=frame(0,false)
@@ -255,12 +278,12 @@ check("free fall goes straight to landing without a mid-air step",function()
     assert(s.air)
     near(s.rate,1.5)
     f.ground,f.height,f.now,f.velocity.z=true,1.15,0.2,-2
-    Fedh.step(s,f,function() error("should not stand up") end)
+    Fedh.step(s,f,function(k,p,j,c) assert(not c:match("plant")) end)
     assert(s.mode=="chute")
     f.contact,f.now=true,0.7
     Fedh.step(s,f,function() error("contact should pause drive") end)
     assert(s.mode=="sol")
-    f.now=3.71
+    f.now=3.91
     assert(not Fedh.step(s,f,ignore))
 end)
 check("water reaches for the head after 0.5 s",function()
@@ -283,12 +306,12 @@ check("boot, hit forwarding, tracking, commands and rest",function()
     game:wait(0.5)
     local types={}
     for _,hit in ipairs(e.pushes) do types[hit.key]=true end
-    assert(types.chest and types.Lhand and types.Rhand)
+    assert(types.chest and (types.Lhand or types.Rhand) and types.Lankle and types.Rankle)
     local status=game:cmd("status")
     assert(status:match("chutes=1 os=18"),status)
     game:wait(1.15)
     for _,point in pairs(e.p) do point.z=0.15 end
-    game:wait(3.2)
+    game:wait(3.3)
     assert(table.concat(game.hud," "):match("Sol"))
     assert(table.concat(game.messages," "):match("titube.*chute.*sol.*repos"))
     local n=#e.pushes
@@ -356,32 +379,26 @@ check("missing bone API degrades to torso control",function()
     assert(#e.pushes>0 and e.pushes[1].key=="auto")
     assert(game:cmd("status"):match("os=0 "))
 end)
-check("sub-threshold pulls accumulate alongside forward and upward support",function()
+check("thresholded impulses stay paired at each tick for a real mass",function()
     local game=world()
     local e=game:npc(2)
     function e:GetMass() return 80 end
     game:wait(0.08)
     game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
     e.dead=true
-    -- Inspect the first physics tick, before the second contribution.
-    game:wait(0.047)
-    assert(#e.pushes>0)
-    local function handCount()
-        local n=0
-        for _,push in ipairs(e.pushes) do
+    local last=0
+    for i=1,20 do
+        game:wait(0.034)
+        local x,y,z=0,0,0
+        for k=last+1,#e.pushes do
+            local push=e.pushes[k]
             assert(push.n>=0.04*80)
-            if push.key=="Lhand" then n=n+1 end
+            x,y,z=x+push.dir.x*push.n,y+push.dir.y*push.n,z+push.dir.z*push.n
         end
-        return n
+        near(mag(v(x,y,z)),0)
+        last=#e.pushes
     end
-    assert(handCount()==0)
-    game:wait(0.15)
-    assert(handCount()>0)
-    local x,y,z=0,0,0
-    for _,push in ipairs(e.pushes) do
-        x,y,z=x+push.dir.x*push.n,y+push.dir.y*push.n,z+push.dir.z*push.n
-    end
-    assert(y>0 and z>0)
+    assert(last>0 and #e.launches==0)
 end)
 check("a partial skeleton or a disappearing NPC cannot stop its neighbours",function()
     local game=world()
@@ -499,12 +516,11 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     game:wait(0.016)
     assert(not e.dead and e.stops==1 and e.requests==1 and e.profile=="ragdoll")
     game:wait(0.6)
-    assert(#e.pushes>0 and #e.launches==1)
-    assert(e.launches[1].z==0 and mag(e.launches[1])<0.75)
+    assert(#e.pushes>0 and #e.launches==0)
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("TOMATE 0.4.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("POIVRON 0.5.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -607,8 +623,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="TOMATE")
-    local label="Fedhoria TOMATE 0.4.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="POIVRON")
+    local label="Fedhoria POIVRON 0.5.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -630,10 +646,10 @@ check("broken physics probe does not prevent the final slot request or physics f
     e.hp=0
     game:wait(0.6)
     assert(movement==false and slot==0)
-    assert(#e.launches==1 and e.launches[1].z==0 and #e.pushes>0)
+    assert(#e.launches==0 and #e.pushes>0)
     assert(table.concat(game.messages," "):match("raycast unavailable"))
 end)
-check("velocity fallback never takes over a moving, falling or grounded body",function()
+check("no linear velocity override for a moving, falling or grounded body",function()
     local game=world()
     local a,b,c=game:npc(2),game:npc(3),game:npc(4)
     a.velocity=v(0,0.35,0)
@@ -644,7 +660,7 @@ check("velocity fallback never takes over a moving, falling or grounded body",fu
     game:wait(0.55)
     assert(#a.launches+#b.launches+#c.launches==0)
 end)
-check("ground motion passes the engine mass threshold and stops after 3 seconds",function()
+check("ground motion passes the engine mass threshold and stops after 3.2 seconds",function()
     local game=world()
     local e=game:npc(2)
     function e:GetMass() return 80 end
@@ -658,12 +674,14 @@ check("ground motion passes the engine mass threshold and stops after 3 seconds"
         local net=v(0,0,0)
         for k=last+1,#e.pushes do
             local a=e.pushes[k]
-            assert(a.n>=3.2 and a.n<7)
+            assert(a.n>=3.2 and a.n<=14)
             net.x,net.y,net.z=net.x+a.dir.x*a.n,net.y+a.dir.y*a.n,net.z+a.dir.z*a.n
         end
         near(mag(net),0)
         last=#e.pushes
     end
+    game:wait(0.3)
+    last=#e.pushes
     game:wait(1)
     assert(#e.pushes==last and #e.launches==0)
 end)
@@ -676,5 +694,45 @@ check("no bone or ray API still falls back to one timed ground phase",function()
     e.dead=true
     game:wait(5.5)
     assert(table.concat(game.messages," "):match("titube.*chute.*sol.*repos"))
+end)
+check("late hit replaces fallback, HUD distinguishes bone and exact position",function()
+    for _,mode in ipairs({"impact","os","ventre"}) do
+        local game=world()
+        local e=game:npc(2)
+        game:wait(0.08)
+        e.dead=true
+        game:wait(0.1)
+        if mode=="impact" then
+            game.SinglePlayer.Client:OnHit({targetId=2,pos=v(-0.09,0.12,1.3)})
+        elseif mode=="os" then
+            game.SinglePlayer.Client:OnHit({target=e,ipart=1})
+        end
+        game:wait(0.3)
+        for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.15 end
+        game:wait(0.3)
+        assert(table.concat(game.hud," "):match("main "..mode),mode)
+    end
+end)
+check("angular restart only on a stalled prone body, at most once per turn",function()
+    for _,speed in ipairs({0,2}) do
+        local game=world()
+        local e=game:npc(2)
+        local wakes,restarts=0,0
+        e.velocity=v(speed,0,0)
+        function e:AwakePhysics(n) assert(n==1) wakes=wakes+1 end
+        function e:SetVelocityEx(linear,angular)
+            assert(linear.z==0 and mag(angular)<=3.11 and math.abs(angular.z)<0.001)
+            restarts=restarts+1
+        end
+        game:wait(0.08)
+        e.dead=true
+        game:wait(0.48)
+        assert(wakes==0 and restarts==0)
+        for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.15 end
+        game:wait(3.6)
+        assert(wakes>0 and wakes<=5)
+        assert((speed==0 and restarts>=2 and restarts<=4) or (speed==2 and restarts==0))
+        assert(table.concat(game.messages," "):match("Bilan.*amplitude=0 deg"))
+    end
 end)
 print(total.." tests passed")

@@ -1,11 +1,11 @@
 # Fedhoria KCD · Ragdolls actifs pour Kingdom Come: Deliverance II
 
-**0.4.0 · TOMATE · PC** — Le PNJ passe en ragdoll dès que le mod détecte la perte de ses derniers PV. Des impulsions physiques font ensuite varier ses appuis et sa posture. La projection verticale de TEST 0.3.1 a été retirée. Cette version reste expérimentale et son rendu dans le jeu doit être confirmé.
+**0.5.0 · POIVRON · PC** — Le PNJ passe en ragdoll dès que le mod détecte la perte de ses derniers PV. POIVRON supprime la force qui retenait le torse en l’air dans TOMATE 0.4.0. Le PNJ cherche un appui avec ses pieds, tombe et roule d’un côté à l’autre en essayant de porter une main à la zone touchée. Cette version reste expérimentale et son rendu dans le jeu doit être confirmé.
 
 ## Télécharger et installer
 
-- [Télécharger TOMATE 0.4.0 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.4.0/test/fedhoria_kcd.zip) pour conserver les réglages du test 0.3.1. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
-- [Télécharger TOMATE 0.4.0 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.4.0/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
+- [Télécharger POIVRON 0.5.0 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.5.0/test/fedhoria_kcd.zip) pour conserver les réglages de TOMATE TEST. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
+- [Télécharger POIVRON 0.5.0 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.5.0/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
 
 1. Ferme complètement le jeu. Déplace toute ancienne version hors du dossier `Mods`. Installe une seule édition. Les anciens PAK 0.2.0 et 0.3.0 peuvent provoquer une erreur de chargement des tables sur KCD II 1.5.6. Le nouveau PAK contient uniquement du Lua.
 2. Utilise **Extraire tout** sur `fedhoria_kcd.zip` vers un dossier vide nommé `fedhoria_kcd`. Place ce dossier dans `Mods`, à côté des dossiers des autres mods. Garde le PAK intact.
@@ -25,18 +25,25 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 
 ## Vérifier la version et le mouvement
 
-Après le chargement, cherche **Fedhoria TOMATE 0.4.0 TEST** ou **Fedhoria TOMATE 0.4.0 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
+Après le chargement, cherche **Fedhoria POIVRON 0.5.0 TEST** ou **Fedhoria POIVRON 0.5.0 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
 
 Pour le premier essai, observe un PNJ humain à pied, debout sur terrain plat et déjà présent dans un rayon de 30 m. Les messages indiquent **0 PV** ou **IsDead**, puis le profil physique et la vitesse verticale. Le journal `kcd.log` donne les détails sous `[FedhoriaKCD]`, avec le nombre d’os reconnus, les étapes et leur temps depuis la détection.
 
 | Étape | Comportement visé |
 | --- | --- |
-| `titube` | L’appui alterne et les genoux fléchissent durant 1,28 à 1,55 s selon la vitesse initiale. Un premier pas horizontal est demandé une seule fois si le corps reste presque immobile. |
-| `chute` | Le soutien s’efface et la gravité prend le relais. Une perte d’appui ou un contact précoce peut raccourcir la première phase. |
-| `sol` | Après une courte pause, le torse pivote légèrement, puis revient en partie. Une main et un genou se replient par petites contractions de moins en moins fortes. |
-| `repos` | Le mod cesse les impulsions 3 s après le premier contact du corps. Un rebond ne relance pas le compteur. Le corps reste soumis à la physique du jeu, notamment sur une pente. |
+| `titube` | Le mod projette le centre de masse selon la vitesse du PNJ et sonde le terrain sous chaque pied et à l’emplacement visé. Il calcule la flexion du genou pour déplacer un pied tandis que l’autre prend appui. Cette tentative dure au maximum 1,18 à 1,47 s selon la vitesse de départ. |
+| `chute` | Dès que le PNJ s’affaisse, les jambes cessent de chercher un appui. La main continue de viser le point touché pendant la chute. |
+| `sol` | Une fois le corps couché, le torse et le bassin pivotent en sens alterné avec un repli du genou. Le mod mesure l’inclinaison des épaules ou des hanches pour corriger le mouvement. Une relance angulaire limitée est possible si le corps reste bloqué. |
+| `repos` | Les corrections diminuent puis cessent 3,2 s après le premier contact du corps. Un rebond ne relance pas le compteur. Le corps reste soumis à la physique du jeu. |
 
-Les commandes `fed_power` et `fed_toggle` changent l’intensité des corrections et suspendent le contrôleur. Le soutien vertical reste indépendant du réglage de puissance. La suspension laisse les réglages globaux de `mod.cfg` en place.
+Le message **Sol** affiche le nombre de pas visés et la cible de la main. Le compteur indique des tentatives. Si le jeu ne donne aucun appui praticable ou que les os des jambes manquent, il peut afficher zéro.
+
+- **main impact** indique que le mod a pu rattacher le point reçu à un segment du corps. La cible tourne avec le segment. Si un bras est touché, le mod privilégie la main opposée.
+- **main os** indique que seule la position d’un os permet d’estimer la zone touchée.
+- **main ventre** indique que le jeu n’a transmis aucune zone exploitable. Le ventre sert alors de cible par défaut.
+- **main indisponible** signale que le mod n’a pas pu contrôler une main.
+
+La ligne `Bilan` dans `kcd.log` donne l’amplitude mesurée du roulis en degrés et la plus petite distance entre la main et sa cible. Une zone hors de portée, une armure ou un obstacle peuvent empêcher la main de l’atteindre. Les commandes `fed_power` et `fed_toggle` changent l’intensité des corrections et suspendent le contrôleur. La suspension laisse les réglages globaux de `mod.cfg` en place.
 
 ## Fonctionnement et limites
 
@@ -51,11 +58,15 @@ python3 build.py
 python3 tests/run.py lua5.1
 ```
 
-Les archives pour « Extraire tout » sont dans `dist/0.4.0/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Ils incluent un modèle simplifié sous gravité et une vérification du roulis. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
+Les archives pour « Extraire tout » sont dans `dist/0.5.0/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
+
+### Simulation physique facultative
+
+Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8 installés, lance `python3 tests/dynamics.py`. Ce test exécute le Lua du PAK TEST sur un mannequin articulé avec gravité, sol plat et frottements. Il vérifie les appuis, la chute, le roulis et la distance de la main pour deux côtés et trois vitesses initiales. Le mannequin simplifie les articulations et ignore les collisions entre ses propres membres. Les résultats ne prédisent pas les angles exacts dans KCD II. Ces outils servent uniquement aux tests.
 
 ## Crédits et références
 
-La mécanique originale et les constantes proviennent de *Fedhoria* pour Garry’s Mod, version de 2021 fournie pour ce portage. Le dépôt contient une adaptation Lua pour CryEngine. Les modèles et fichiers Source ne sont pas redistribués.
+Le projet s’inspire de *Fedhoria* pour Garry’s Mod, version de 2021 fournie pour ce portage. Le dépôt contient une adaptation Lua pour CryEngine. Les modèles et fichiers Source ne sont pas redistribués.
 
 - [Documentation de modding de Warhorse](https://warhorse.youtrack.cloud/articles/KM)
 - [Références Lua de KCD II et scripts d’exemple](https://github.com/muyuanjin/kcd2-mod-docs)
