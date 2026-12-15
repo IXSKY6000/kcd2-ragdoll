@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Active Ragdolls</name>
     <modid>fedhoria_kcd</modid>
-    <description>MANGUE - Appuis, roulis et main sur la zone touchée pour les PNJ humains à pied.</description>
+    <description>ANANAS - Appuis, roulis et main sur la zone touchée pour les PNJ humains à pied.</description>
     <author>IXSKY6000</author>
-    <version>0.6.1</version>
+    <version>0.6.2</version>
   </info>
 </kcd_mod>

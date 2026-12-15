@@ -1,11 +1,11 @@
 # Fedhoria KCD · Ragdolls actifs pour Kingdom Come: Deliverance II
 
-**0.6.1 · MANGUE · PC** — Le PNJ passe en ragdoll dès que le mod détecte la perte de ses derniers PV. MANGUE ajoute un guidage physique temporaire des avant-bras au sol et demande au moteur de réveiller le squelette. Le PNJ cherche un appui avec ses pieds, tombe et roule d’un côté à l’autre en essayant de porter les mains à la zone touchée. Cette version reste expérimentale et son rendu dans le jeu doit être confirmé.
+**0.6.2 · ANANAS · PC** — Le PNJ passe en ragdoll dès que le mod détecte la perte de ses derniers PV. ANANAS recherche à nouveau les mains après la bascule physique et au contact du sol. Si le jeu expose seulement les avant-bras, le mod essaie de les replier vers le corps. Le PNJ cherche un appui avec ses pieds, tombe et roule d’un côté à l’autre en essayant de porter les mains à la zone touchée. Cette version reste expérimentale et son rendu dans le jeu doit être confirmé.
 
 ## Télécharger et installer
 
-- [Télécharger MANGUE 0.6.1 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.1/test/fedhoria_kcd.zip) pour conserver les réglages de KIWI TEST. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
-- [Télécharger MANGUE 0.6.1 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.1/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
+- [Télécharger ANANAS 0.6.2 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.2/test/fedhoria_kcd.zip) pour conserver les réglages de MANGUE TEST. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
+- [Télécharger ANANAS 0.6.2 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.2/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
 
 1. Ferme complètement le jeu. Déplace toute ancienne version hors du dossier `Mods`. Installe une seule édition. Les anciens PAK 0.2.0 et 0.3.0 peuvent provoquer une erreur de chargement des tables sur KCD II 1.5.6. Le nouveau PAK contient uniquement du Lua.
 2. Utilise **Extraire tout** sur `fedhoria_kcd.zip` vers un dossier vide nommé `fedhoria_kcd`. Place ce dossier dans `Mods`, à côté des dossiers des autres mods. Garde le PAK intact.
@@ -50,7 +50,7 @@ Le pourcentage **Main au sol** indique la part des mesures où le poignet princi
 
 ## Vérifier la version et le mouvement
 
-Après le chargement, cherche **Fedhoria MANGUE 0.6.1 TEST** ou **Fedhoria MANGUE 0.6.1 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
+Après le chargement, cherche **Fedhoria ANANAS 0.6.2 TEST** ou **Fedhoria ANANAS 0.6.2 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
 
 Pour le premier essai, observe un PNJ humain à pied, debout sur terrain plat et déjà présent dans un rayon de 30 m. Les messages indiquent **0 PV** ou **IsDead**, puis le profil physique et la vitesse verticale. Le journal `kcd.log` donne les détails sous `[FedhoriaKCD]`, avec le nombre d’os reconnus, les étapes et leur temps depuis la détection.
 
@@ -66,7 +66,11 @@ Le message **Sol** affiche le nombre de pas visés et la cible de la main. Le co
 - **main impact** indique que le mod a pu rattacher le point reçu à un segment du corps. La cible tourne avec le segment. Si un bras est touché, le mod privilégie la main opposée.
 - **main os** indique que seule la position d’un os permet d’estimer la zone touchée.
 - **main ventre** indique que le jeu n’a transmis aucune zone exploitable. Le ventre sert alors de cible par défaut.
-- **main indisponible** signale que le mod n’a pas pu contrôler une main.
+- **main repere doigt** indique que le mod se sert de la base d’un doigt pour situer la main.
+- **main relais avant-bras** indique que le mod replie l’avant-bras faute de position du poignet. Ces deux solutions de secours ne comptent pas comme un contact mesuré.
+- **main indisponible** indique que le jeu n’a fourni ni position de main utilisable ni position d’avant-bras à cet instant.
+
+Tape `fed_os` après la chute pour afficher les os de bras reconnus et un échantillon des noms du squelette. La ligne `Bras #` apparaît aussi dans `kcd.log`. Si le jeu fournit des positions sans identifiant physique, le mod garde les impulsions localisées et ne fixe aucune contrainte sur une articulation inconnue.
 
 La ligne `Sol #` du journal donne le nombre de demandes de réveil et la plus petite distance entre la main principale et sa cible au sol. Le jeu peut ignorer ces demandes. La ligne `Bilan` dans `kcd.log` donne l’amplitude mesurée du roulis en degrés et la plus petite distance entre la main et sa cible. Une zone hors de portée, une armure ou un obstacle peuvent empêcher la main de l’atteindre. Les commandes `fed_power` et `fed_toggle` changent l’intensité des corrections et suspendent le contrôleur. La suspension laisse les réglages globaux de `mod.cfg` en place.
 
@@ -83,7 +87,7 @@ python3 build.py
 python3 tests/run.py lua5.1
 ```
 
-Les archives pour « Extraire tout » sont dans `dist/0.6.1/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
+Les archives pour « Extraire tout » sont dans `dist/0.6.2/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
 
 ### Simulation physique facultative
 

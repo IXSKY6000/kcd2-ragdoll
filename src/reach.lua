@@ -64,6 +64,7 @@ end
 
 local function chooseHand(s,p,target)
     local best=math.huge
+    s.reachSide=nil
     for _,side in ipairs(sides) do
         local hand,shoulder,elbow=p[side.."hand"],p[side.."shoulder"],p[side.."elbow"]
         if hand then
@@ -74,20 +75,44 @@ local function chooseHand(s,p,target)
             end
             if s.anchor.a==side.."shoulder" or s.anchor.a==side.."elbow" then cost=cost+3 end
             if cost<best then s.reachSide,best=side,cost end
+        elseif elbow and best>=10 then
+            local cost=10+length(sub(elbow,target))
+            if cost<best then s.reachSide,best=side,cost end
         end
     end
+end
+
+-- If the wrist is not reported, steer the actual forearm beside the target.
+-- Do not infer a hand contact or add a wrist sample from this elbow position.
+local function pullForearm(s,f,out,gain,side,target)
+    local p=f.pos
+    local elbow,shoulder=side.."elbow",side.."shoulder"
+    if not p[elbow] then return end
+    local axis,right,front=bodyFrame(s,p)
+    local sign=side=="L" and -1 or 1
+    local aim=add(target,sub(mul(right,sign*0.19),mul(axis,0.12)))
+    if p[shoulder] then
+        local span=length(sub(p[elbow],p[shoulder]))
+        if span<0.10 or span>0.60 then return end
+        local goal=unit(sub(aim,p[shoulder]),front)
+        aim=add(p[shoulder],mul(goal,span))
+        drive(s,f,out,shoulder,elbow,goal,0.38,5.4,gain*cfg.prise)
+    end
+    local guided=s.mode=="sol" and f.guide and f.guide(side,p[elbow],aim,gain,true)
+    local force=cap(mul(sub(aim,p[elbow]),690*f.dt),6)
+    pair(out,elbow,p[elbow],"chest",p.chest,mul(force,gain*cfg.prise*(guided and 0.42 or 1)),"forearm"..side)
 end
 
 local function pullArm(s,f,out,gain,side,target,primary)
     local p=f.pos
     local shoulder,elbow,hand=side.."shoulder",side.."elbow",side.."hand"
-    if not p[hand] then return end
+    if not p[hand] then return pullForearm(s,f,out,gain,side,target) end
     local axis,right,front=bodyFrame(s,p)
     local sign=side=="L" and -1 or 1
     local grounded=s.mode=="sol"
     if not primary then target=add(target,mul(right,sign*0.095)) end
     local distance=length(sub(target,p[hand]))
-    if primary then
+    if primary and not (s.joints and s.joints[hand] and s.joints[hand].proxy) then
         s.handDistance=distance
         s.nearest=math.min(s.nearest or math.huge,distance)
         if grounded then
@@ -128,7 +153,7 @@ local function pullArm(s,f,out,gain,side,target,primary)
     local j=mul(cap(mul(correction,f.dt),grounded and 10 or 7.2),strength)
     if guided then j=mul(j,0.42) end
     local part,point=hand,p[hand]
-    if grounded and p[elbow] then
+    if p[elbow] and (grounded or (s.joints and s.joints[hand] and s.joints[hand].proxy)) then
         part,point=elbow,mix(p[elbow],p[hand],0.88)
     end
     pair(out,part,point,"chest",p.chest,j,"reach"..side)

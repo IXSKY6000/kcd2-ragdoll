@@ -112,9 +112,11 @@ function Fedh.step(s,f,out)
     local age=t-s.start
     if age<0 or age>=12 then return false end
     if not s.anchor then locateHit(s,p) end
+    if not s.reachSide or not p[s.reachSide.."hand"] then
+        chooseHand(s,p,hitTarget(s,p))
+    end
     if not s.side then
         local target=hitTarget(s,p)
-        if target and not s.reachSide then chooseHand(s,p,target) end
         local lateral=target and dot(sub(target,p.chest),s.right) or 0
         if math.abs(lateral)<0.02 then lateral=dot(s.travel,s.right) end
         s.side=lateral<0 and -1 or 1

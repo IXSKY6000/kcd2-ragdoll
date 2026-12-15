@@ -22,6 +22,20 @@ local function warn(context,message)
     warned[context]=true
     log(context.." : "..tostring(message))
 end
+local lastArms
+function mod.os()
+    log(lastArms or "Aucune chute observee")
+end
+local function describeArm(s,side)
+    local p=s.previous or {}
+    for _,key in ipairs({side.."hand",side.."elbow"}) do
+        local j=s.joints[key]
+        if p[key] and j then
+            return j.name.." ("..(j.id or "position")..")"
+        end
+    end
+    return "absent"
+end
 local function clearGrips()
     for _,s in pairs(active or {}) do releaseGrips(s) end
 end
@@ -126,7 +140,7 @@ local function observe(e,now,fresh)
     stats.started=stats.started+1
     s.hitPart=recent and old.hitPart or nil
     s.number=stats.started
-    s.joints,stats.joints=rig(e)
+    s.joints,stats.joints,s.boneSample=rig(e)
     -- Store the hit in the still-animated pose before a profile switch can
     -- move the skeleton. Never let a failed optional sample block the switch.
     if hit or s.hitPart then
@@ -290,8 +304,8 @@ local function advance(id,s,now)
     end
     s.gripTick={}
     local wasAir,previousMode=s.air,s.mode
-    local function guide(side,wrist,aim,gain)
-        return guideArm(e,s,side,wrist,aim,gain)
+    local function guide(side,wrist,aim,gain,elbowOnly)
+        return guideArm(e,s,side,wrist,aim,gain,elbowOnly)
     end
     local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply,guide)
     for _,side in ipairs(sides) do
@@ -304,10 +318,20 @@ local function advance(id,s,now)
         s.joints=nil
         return age<0.3
     end
+    local arms="G="..describeArm(s,"L").." D="..describeArm(s,"R")
+    if s.reportedArms~=arms or (s.mode=="sol" and not s.groundNotice) then
+        s.reportedArms=arms
+        local count=0
+        for _ in pairs(s.joints) do count=count+1 end
+        stats.joints=count
+        lastArms="Bras #"..s.number.." | "..arms.." | "..(s.boneSample or "")
+        log(lastArms)
+    end
     if s.mode=="sol" and not s.gripReport and s.landed and now-s.landed>=0.25 then
         s.gripReport=true
         local n=(s.gripTick.L and 1 or 0)+(s.gripTick.R and 1 or 0)
         local result=n>0 and ("guidage demande "..n) or (s.guideRefused and "guidage refuse" or "sans guide")
+        if cfg.mains>0 and s.reachSide and n==0 then result=result.." | impulsions" end
         log("Mains #"..s.number.." | "..result)
         notice("Mains | "..result)
     end
@@ -349,6 +373,9 @@ local function advance(id,s,now)
         if mode=="sol" and not s.groundNotice then
             s.groundNotice=true
             local hand=cfg.mains==0 and "off" or s.reachSide and (cfg.ventre==1 and "ventre" or s.anchor.approx and "os" or s.anchor.measured and "impact" or "ventre") or "indisponible"
+            local key=s.reachSide and s.reachSide.."hand"
+            if cfg.mains>0 and key and not s.previous[key] then hand="relais avant-bras"
+            elseif cfg.mains>0 and key and s.joints[key] and s.joints[key].proxy then hand="repere doigt" end
             notice("Sol | pas vises "..s.steps.." | main "..hand)
             lastNotice=now
         end
@@ -418,7 +445,7 @@ end
 log("Version chargee")
 if System.AddCCommand then
     pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set prise 1.3")
-    for key,help in pairs({params="Afficher tous les reglages",export="Exporter dans kcd.log",
+    for key,help in pairs({os="Diagnostic des bras du dernier PNJ",params="Afficher tous les reglages",export="Exporter dans kcd.log",
         reset="Restaurer les reglages par defaut",status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
     end

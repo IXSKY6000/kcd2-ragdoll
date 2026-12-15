@@ -520,7 +520,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("MANGUE 0.6.1",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("ANANAS 0.6.2",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -623,8 +623,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="MANGUE")
-    local label="Fedhoria MANGUE 0.6.1 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="ANANAS")
+    local label="Fedhoria ANANAS 0.6.2 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -833,5 +833,85 @@ check("ground guides move the wrist pivots and release on all exit paths",functi
             assert(removed==2 and not next(held),exit)
         end
     end
+end)
+check("arms first exposed at landing, high IDs, gaps and namespaced joints",function()
+    local game=world()
+    local e=game:npc(2)
+    local names={[1]="Bip01 Pelvis",[2]="Bip01 Spine2",[3]="Bip01 Head",
+        [301]="human:Bip01 L Wrist_01",[302]="human:Bip01 R Wrist_01",
+        [303]="human:Bip01 L Forearm",[304]="human:Bip01 R Forearm"}
+    local parts={[1]="pelvis",[2]="chest",[3]="head",[301]="Lhand",[302]="Rhand",
+        [303]="Lelbow",[304]="Relbow"}
+    local ready=false
+    function e:GetBoneNameFromTable(i)
+        if not ready and i>3 then return end
+        if i>0 and i<=304 and i~=134 then return names[i] or "unused" end
+    end
+    function e:GetBonePos(name)
+        for id,k in pairs(parts) do if name==names[id] and (ready or id<=3) then return self.p[k] end end
+    end
+    local guidances=0
+    game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
+    function e:SetPhysicParams(kind,t)
+        if kind==10 and not t.action then
+            assert(t.entity_part_id_1==303 or t.entity_part_id_1==304)
+            guidances=guidances+1
+        end
+        return t.id
+    end
+    game:wait(0.08)
+    e.dead=true
+    game:wait(1.25)
+    ready=true
+    for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
+    game:wait(0.65)
+    assert(guidances==2 and game:cmd("os"):find("Wrist_01",1,true))
+    assert(table.concat(game.hud," "):match("main ventre.*guidage demande 2"))
+end)
+check("name-only wrist positions keep impulses without guessing a part ID",function()
+    local game=world()
+    local e=game:npc(2)
+    local lookup={}
+    for i=0,17 do
+        local name=e:GetBoneNameFromTable(i)
+        lookup[name]=e:GetBonePos(name)
+    end
+    e.GetBoneNameFromTable=nil
+    function e:GetBonePos(name) return lookup[name] end
+    game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
+    local calls=0
+    function e:SetPhysicParams() calls=calls+1 end
+    game:wait(0.08)
+    e.dead=true
+    for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
+    game:wait(0.65)
+    assert(game:cmd("os"):find("Hand (position)",1,true))
+    assert(calls==0 and #e.pushes>0)
+    assert(table.concat(game.hud," "):match("main ventre.*impulsions"))
+end)
+check("forearm-only guidance releases with no fictitious wrist score",function()
+    local game=world()
+    local e=game:npc(2)
+    local read=e.GetBonePos
+    function e:GetBonePos(name)
+        if not name:match("Hand") then return read(self,name) end
+    end
+    game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
+    local created,removed=0,0
+    function e:SetPhysicParams(kind,t)
+        if kind==11 then removed=removed+1
+        elseif not t.action then
+            assert(t.entity_part_id_1==9 or t.entity_part_id_1==16)
+            created=created+1
+        end
+        return t.id
+    end
+    game:wait(0.08)
+    e.dead=true
+    for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
+    game:wait(3.6)
+    local hud=table.concat(game.hud," ")
+    assert(hud:find("relais avant-bras",1,true) and not hud:find("12 cm"))
+    assert(created==2 and removed==2)
 end)
 print(total.." tests passed")
