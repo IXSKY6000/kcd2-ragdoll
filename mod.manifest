@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<kcd_mod>
+  <info>
+    <name>Fedhoria KCD - Active Ragdolls</name>
+    <modid>fedhoria_kcd</modid>
+    <description>Adaptation non officielle de la physique de Older Fedhoria pour les PNJ humains de KCD II.</description>
+    <author>IXSKY6000</author>
+    <version>0.1.0</version>
+  </info>
+</kcd_mod>

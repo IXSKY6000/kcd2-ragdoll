@@ -1,0 +1,329 @@
+-- Minimal retail API doubles. These tests run without the game.
+local file=assert(io.open(arg[1],"rb"))
+local source=file:read("*a")
+file:close()
+local total=0
+local function check(label,test)
+    test()
+    total=total+1
+    print("ok "..total.." - "..label)
+end
+local function near(a,b,tol)
+    assert(math.abs(a-b)<(tol or 1e-6),a.." ~= "..b)
+end
+local function v(x,y,z) return {x=x,y=y,z=z} end
+local function mag(p) return math.sqrt(p.x*p.x+p.y*p.y+p.z*p.z) end
+local z,front=v(0,0,0),v(0,1,0)
+local function skeleton()
+    local p={pelvis=v(0,0,0.93),chest=v(0,0,1.30),neck=v(0,0,1.50),head=v(0,0,1.65)}
+    for _,side in ipairs({"L","R"}) do
+        local sign=side=="L" and -1 or 1
+        for key,data in pairs({hip={0.10,0,0.92},knee={0.11,0,0.51},ankle={0.12,0,0.1},
+            toe={0.12,0.15,0.05},shoulder={0.2,0,1.46},elbow={0.3,0,1.2},hand={0.35,0,0.98}}) do
+            p[side..key]=v(data[1]*sign,data[2],data[3])
+        end
+    end
+    return p
+end
+local function frame(t,ground)
+    return {now=t, dt=1/30, pos=skeleton(), spin={}, velocity=v(0,0,-1),
+            chestVz=-1,ground=ground}
+end
+local function ignore() end
+local function world()
+    local w={time=0, queue={}, entities={}, commands={}, messages={}, ground=true, called=0}
+    w.player={id=1,GetWorldPos=function() return z end}
+    w.ent_all=287
+    w.SinglePlayer={Client={OnHit=function(self,hit)
+        w.called=w.called+1
+        return "chain",hit.target
+    end}}
+    w.System={
+        GetCurrTime=function() return w.time end,
+        GetEntity=function(id) return w.entities[id] end,
+        GetEntitiesInSphereByClass=function(pos,r,class)
+            assert(pos==z and r==30)
+            local found={}
+            for id,e in pairs(w.entities) do
+                if e.class==class then found[id]=e end
+            end
+            return found
+        end,
+        LogAlways=function(line) table.insert(w.messages,line) end,
+        AddCCommand=function(key,command) w.commands[key]=command end
+    }
+    w.Physics={RayWorldIntersection=function(pos,dir,max,mask,skip)
+        assert(mask==287 and max==1 and skip and dir.z<0)
+        if w.ground and pos.z<=-dir.z then return {{dist=pos.z, normal=v(0,0,1)}} end
+        return {}
+    end}
+    w.Script={SetTimer=function(ms,fn)
+        table.insert(w.queue,{due=w.time+ms*0.001,fn=fn})
+    end}
+    w.UIAction={RegisterEventSystemListener=function(t,channel,event,method)
+        assert(channel=="System" and event=="OnGameplayStarted")
+        w.restart=t[method]
+    end}
+    function w:wait(dt)
+        local stop=self.time+dt
+        while #self.queue>0 do
+            table.sort(self.queue,function(a,b) return a.due<b.due end)
+            if self.queue[1].due>stop then break end
+            local item=table.remove(self.queue,1)
+            self.time=item.due
+            item.fn()
+        end
+        self.time=stop
+    end
+    function w:cmd(key)
+        local call=assert(loadstring(assert(self.commands["fed_"..key])))
+        setfenv(call,self)()
+        return self.messages[#self.messages]
+    end
+    function w:npc(id,class)
+        local e={id=id,class=class or "NPC",p=skeleton(),pushes={},dead=false,velocity=z}
+        self.entities[id]=e
+        e.actor={IsDead=function() return e.dead end, IsUnconscious=function() return e.out end,
+            GetHeadPos=function() return e.p.head end}
+        e.human={IsMounted=function() return e.horse end}
+        function e:GetWorldPos() return z end
+        function e:GetVelocity() return self.velocity end
+        function e:GetDirectionVector() return front end
+        local joints={"Pelvis","Spine2","Neck","Head"}
+        for _,side in ipairs({"L","R"}) do
+            for _,name in ipairs({"Thigh","Calf","Foot","Toe0","UpperArm","Forearm","Hand"}) do
+                table.insert(joints,side.." "..name)
+            end
+        end
+        local keys={"pelvis","chest","neck","head","Lhip","Lknee","Lankle","Ltoe","Lshoulder",
+            "Lelbow","Lhand","Rhip","Rknee","Rankle","Rtoe","Rshoulder","Relbow","Rhand"}
+        function e:GetBoneNameFromTable(index)
+            if joints[index+1] then return "Bip01 "..joints[index+1] end
+        end
+        function e:GetBonePos(name)
+            for i,k in ipairs(keys) do
+                if self:GetBoneNameFromTable(i-1)==name then return self.p[k] end
+            end
+        end
+        function e:GetBoneVelocity(slot,name) return self.velocity end
+        function e:GetBoneAngularVelocity(slot,name) return z end
+        function e:AddImpulse(part,pos,dir,n)
+            assert(self.dead and not self.out and not self.horse)
+            near(mag(dir),1)
+            assert(n>0 and n<=17.5 and mag(pos)<4)
+            self.pushes[#self.pushes+1]={key=keys[part+1] or "auto",n=n,dir=dir}
+        end
+        return e
+    end
+    setmetatable(w,{__index=_G})
+    setfenv(assert(loadstring(source)),w)()
+    return w
+end
+local w=world()
+local Fedh=setfenv(assert(loadstring(source.."\nreturn Fedh")),w)()
+check("Source thresholds, support and projected playback",function()
+    local slow=Fedh.new(0,v(0.761,0,0),front)
+    local fast=Fedh.new(0,v(0.762,0,0),front)
+    assert(not slow.running and fast.running)
+    near(Fedh.support(-1,40*0.0254,0.25),24.297474*0.99*0.5*0.75)
+    near(Fedh.support(-4,0,1),0)
+    near(Fedh.support(-4,80*0.0254,0),0)
+    Fedh.step(slow,frame(0,true),ignore)
+    local f=frame(0.2,true)
+    f.pos.chest.y=-1.5
+    Fedh.step(slow,f,ignore)
+    near(slow.rate,-2)
+    f.now=1.1
+    f.velocity=v(0.31,0,0)
+    assert(not Fedh.step(slow,f,ignore))
+end)
+check("angular servo gain, opposition, saturation and fade",function()
+    local angle=0.1
+    local aim=v(0,math.sin(angle),math.cos(angle))
+    local axis=v(0,0,1)
+    near(Fedh.correction(axis,aim,z,1,1).x,-1.5)
+    near(Fedh.correction(axis,aim,v(-1.5,0,2),1,1).x,0)
+    near(mag(Fedh.correction(axis,front,z,1,0.5)),200*math.pi/180)
+end)
+check("closed loop reduces a torso angle error without net translation",function()
+    local s=Fedh.new(0,z,front)
+    local angle,omega=-0.25,0
+    for i=1,18 do
+        local f=frame(i/30,true)
+        f.chestVz=0
+        f.pos.head=v(0,0.35*math.sin(angle),1.30+0.35*math.cos(angle))
+        f.spin.chest=v(-omega,0,0)
+        local torque,net=0,v(0,0,0)
+        Fedh.step(s,f,function(k,p,j)
+            torque=torque+(p.z-1.3)*j.y-p.y*j.z
+            net.x,net.y,net.z=net.x+j.x,net.y+j.y,net.z+j.z
+        end)
+        near(mag(net),0)
+        omega=omega+torque/3.12
+        angle=angle+omega/30
+    end
+    assert(angle>0.28 and angle<0.44,angle)
+end)
+check("leg springs give opposite impulses when knee bends",function()
+    local s=Fedh.new(0,z,front)
+    Fedh.step(s,frame(0,true),ignore)
+    local f=frame(0.05,true)
+    f.pos.Lankle=v(-0.1,-0.36,0.31)
+    local force={}
+    Fedh.step(s,f,function(k,p,j) force[k]=j end)
+    assert(mag(force.Lhip)>0)
+    near(force.Lhip.z+force.Lknee.z,0)
+    near(mag(force.Rhip),0)
+end)
+check("impact pause, recovery and free fall rates",function()
+    local s=Fedh.new(0,z,front)
+    local f=frame(0,false)
+    f.velocity.z=-30
+    Fedh.step(s,f,ignore)
+    assert(s.air)
+    near(s.rate,1.5)
+    f.contact,f.now,f.velocity.z=true,0.2,-2
+    Fedh.step(s,f,function() error("contact should pause drive") end)
+    near(s.rate,0.5)
+    f.contact,f.now=false,0.35
+    Fedh.step(s,f,ignore)
+    near(s.weight,0)
+    f.now=0.6
+    Fedh.step(s,f,ignore)
+    near(s.weight,0.4)
+    f.now,f.velocity=1.2,z
+    Fedh.step(s,f,ignore)
+    f.now=3.7
+    Fedh.step(s,f,ignore)
+    near(s.fade,0.5)
+    f.now=6.3
+    assert(not Fedh.step(s,f,ignore))
+end)
+check("water reaches for the head after 0.5 s",function()
+    local s=Fedh.new(0,z,front)
+    local f=frame(0,false)
+    f.wet=true
+    Fedh.step(s,f,ignore)
+    local hands={}
+    f.now=0.51
+    Fedh.step(s,f,function(key,p,j) hands[key]=j end)
+    assert(hands.Lhand.z>0 and hands.Rhand.z>0)
+end)
+check("boot, hit forwarding, tracking, commands and rest",function()
+    local game=world()
+    local e=game:npc(2)
+    game:wait(0.08)
+    local a,b=game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
+    assert(a=="chain" and b==e and game.called==1)
+    e.dead=true
+    game:wait(0.5)
+    local types={}
+    for _,hit in ipairs(e.pushes) do types[hit.key]=true end
+    assert(types.chest and types.Lhand and types.Rhand)
+    local status=game:cmd("status")
+    assert(status:match("chutes=1 os=18"),status)
+    game:wait(1.25)
+    local n=#e.pushes
+    game:wait(1)
+    assert(n==#e.pushes and game:cmd("status"):match("chutes=1 "))
+    assert(game:cmd("power"):match("1%.25"))
+    assert(game:cmd("power"):match("0%.65"))
+    assert(game:cmd("power"):match("1%.00"))
+end)
+check("player, old corpses, unconscious, mounted and non-human excluded",function()
+    local game=world()
+    local old,animal,ko,rider,dummy=game:npc(2),game:npc(3,"Dog"),game:npc(4),game:npc(5),game:npc(6)
+    old.dead=true
+    dummy.Properties={bIsDummy=true}
+    game:wait(0.08)
+    ko.out,rider.horse=true,true
+    ko.dead,rider.dead,dummy.dead,animal.dead=true,true,true,true
+    game:wait(0.6)
+    assert(game:cmd("status"):match("chutes=0 "))
+end)
+check("running, both skeletons, fall, despawn and revive",function()
+    local game=world()
+    local a,b=game:npc(2),game:npc(3,"NPC_Female")
+    a.velocity=v(2,0,0)
+    game:wait(0.08)
+    a.dead,b.dead=true,true
+    game:wait(0.45)
+    local legs=false
+    for _,hit in ipairs(a.pushes) do if hit.key=="Lknee" then legs=true end end
+    assert(legs and #b.pushes>0)
+    game.ground=false
+    game:wait(0.15)
+    assert(game:cmd("status"):match("libres=2"))
+    local n,m=#a.pushes,#b.pushes
+    game.entities[2]=nil
+    b.dead=false
+    game:wait(0.3)
+    assert(n==#a.pushes and m==#b.pushes)
+end)
+check("reloading a save cancels previous timers and live samples",function()
+    local game=world()
+    local e=game:npc(2)
+    game:wait(0.08)
+    e.dead=true
+    game.restart()
+    game.restart()
+    game:wait(0.7)
+    assert(#game.queue==1 and #e.pushes==0)
+    e.dead=false
+    game:wait(0.25)
+    game:cmd("toggle")
+    e.dead=true
+    game:wait(0.2)
+    game:cmd("toggle")
+    game:wait(0.5)
+    assert(#e.pushes==0)
+end)
+check("missing bone API degrades to torso control",function()
+    local game=world()
+    local e=game:npc(2)
+    e.GetBoneNameFromTable=nil
+    game:wait(0.08)
+    e.dead=true
+    game:wait(0.4)
+    assert(#e.pushes>0 and e.pushes[1].key=="auto")
+    assert(game:cmd("status"):match("os=0 "))
+end)
+check("sub-threshold pulls accumulate, paired torso corrections stay balanced",function()
+    local game=world()
+    local e=game:npc(2)
+    function e:GetMass() return 80 end
+    game:wait(0.08)
+    game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
+    e.dead=true
+    game:wait(0.12)
+    local function handCount()
+        local n=0
+        for _,push in ipairs(e.pushes) do
+            assert(push.n>=0.04*80)
+            if push.key=="Lhand" then n=n+1 end
+        end
+        return n
+    end
+    assert(handCount()==0)
+    game:wait(0.15)
+    assert(handCount()>0)
+    local x,y,z=0,0,0
+    for _,push in ipairs(e.pushes) do
+        x,y,z=x+push.dir.x*push.n,y+push.dir.y*push.n,z+push.dir.z*push.n
+    end
+    near(mag(v(x,y,z)),0)
+end)
+check("a partial skeleton or a disappearing NPC cannot stop its neighbours",function()
+    local game=world()
+    local a,b,c=game:npc(2),game:npc(3),game:npc(4)
+    function a:GetBoneNameFromTable(i)
+        return ({"Bip01_Pelvis","Bip01_Spine2","Bip01_Head"})[i+1]
+    end
+    function b:GetWorldPos() error("unloaded") end
+    game:wait(0.08)
+    a.dead,b.dead,c.dead=true,true,true
+    game:wait(0.4)
+    assert(#a.pushes>0 and #b.pushes==0 and #c.pushes>0)
+    assert(#game.queue==1)
+end)
+print(total.." tests passed")
