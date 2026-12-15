@@ -48,33 +48,13 @@ for diagnostic in (False, True):
         print("Extract All -> Mods/fedhoria_kcd/mod.manifest OK", flush=True)
     with zipfile.ZipFile(io.BytesIO(raw)) as inner:
         assert inner.testzip() is None
-        tables = ("hit_reaction", "actor_anim_action")
-        paths = [f"Libs/Tables/action/{t}__fedhoria_kcd.xml" for t in tables]
-        assert inner.namelist() == ["Scripts/Mods/fedhoria_kcd.lua", "Scripts/Systems/fedhoria_kcd_boot.lua", *paths]
+        # KCD II 1.5.6 failed before Lua startup with the old database patches.
+        assert inner.namelist() == [
+            "Scripts/Mods/fedhoria_kcd.lua", "Scripts/Systems/fedhoria_kcd_boot.lua"
+        ]
         assert all(f.compress_type == zipfile.ZIP_STORED for f in inner.infolist())
-        ids = []
-        for path, table in zip(paths, tables):
-            db = ET.fromstring(inner.read(path))
-            assert db.tag == "database" and db.get("name") == "barbora"
-            rows = db.find(table + "s")
-            assert rows.get("version") == "2" and len(rows) == 76
-            ids.append({row.get("mn_fragment_guid") for row in rows})
-            assert len(ids[-1]) == 76 and None not in ids[-1]
-            assert sum(row.get("actor_class_hash") == "1578932418" for row in rows) == 51
-            assert sum(row.get("actor_class_hash") == "-116224680" for row in rows) == 25
-            for row in rows:
-                assert row.tag == table and row.get("mn_fragment_id") == "HitDeath"
-                assert row.get("player") == row.get("mounted") == "false"
-                assert row.get("mn_tags") == "ragdoll" and row.get("mn_option_index") == "0"
-                assert row.get("animation_duration") == "0"
-                if table == "hit_reaction":
-                    assert row.get("hitreaction_type_id") == "5" and row.get("hasRagdoll") == "true"
-                    assert row.get("animation_id") == "0"
-                else:
-                    assert row.get("fade_in") == "0"
-                    assert row.get("relative_movement") == "0;0;0;0;0;0;1"
-        assert ids[0] == ids[1]
-        print("76 matching NPC death overrides, both tables OK", flush=True)
+        assert not any(name.lower().startswith("libs/tables/") for name in inner.namelist())
+        print("Lua-only PAK, no database overrides", flush=True)
         code = inner.read(inner.namelist()[0])
         boot = inner.read(inner.namelist()[1])
     print("ZIP, manifest, uncompressed PAK, entry point and reproducibility OK", flush=True)

@@ -3,7 +3,6 @@ import io
 import pathlib
 import zipfile
 import xml.etree.ElementTree as ET
-from death_tables import patches
 
 ROOT = pathlib.Path(__file__).resolve().parent
 DIST = ROOT / "dist"
@@ -38,7 +37,6 @@ def build(diagnostic=False, *, flat=False):
     pak = archive({
         entry: header.encode("ascii") + source,
         f"Scripts/Systems/{name}_boot.lua": (ROOT / "src/boot.lua").read_bytes(),
-        **patches(name),
     })
     # Replacing a TEST installation must also replace its global CVar file.
     config = (ROOT / "src/test.cfg").read_bytes() if diagnostic else b"g_hitDeathReactions_disableRagdoll=0\n"

@@ -552,7 +552,7 @@ check("Systems entry loads at most one controller, banner only in TEST",function
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==(diagnostic and 1 or 0))
     if diagnostic then
-        assert(game.hud[1]:match("Fedhoria TEST 0%.3%.0"))
+        assert(game.hud[1]:find("Fedhoria TEST "..game.FedhoriaKCD.version,1,true))
         assert(table.concat(game.messages," "):match("wh_HitReaction_Enabled=0"))
     end
 end)
