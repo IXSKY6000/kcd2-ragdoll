@@ -109,7 +109,7 @@ local function boneVelocity(e,s,key,fallback)
     return fallback
 end
 
-local function simulate(e,s,now,dt,output)
+local function simulate(e,s,now,dt,output,guide)
     local p,spin,center = readPose(e,s)
     if not p then return false end
     local velocity = vector(optional(e,"GetVelocity")) or zero
@@ -137,9 +137,12 @@ local function simulate(e,s,now,dt,output)
     end
     local frame = {
         now=now, dt=dt, pos=p, spin=spin, velocity=velocity,
-        center=center, floorAt=floorAt,
+        center=center, floorAt=floorAt, guide=guide,
         wake=function()
             if e.AwakePhysics and pcall(e.AwakePhysics,e,1) then s.wakes=(s.wakes or 0)+1 end
+            if cfg.guide==1 and s.joints.pelvis then
+                optional(e,"AwakeCharacterPhysics",0,s.joints.pelvis.name,1)
+            end
         end,
         ground=ground, height=height, contact=impact, wet=type(water)=="number" and water>p.pelvis.z
     }

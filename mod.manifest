@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Active Ragdolls</name>
     <modid>fedhoria_kcd</modid>
-    <description>KIWI - Appuis, roulis et main sur la zone touchée pour les PNJ humains à pied.</description>
+    <description>MANGUE - Appuis, roulis et main sur la zone touchée pour les PNJ humains à pied.</description>
     <author>IXSKY6000</author>
-    <version>0.6.0</version>
+    <version>0.6.1</version>
   </info>
 </kcd_mod>

@@ -90,7 +90,11 @@ local function pullArm(s,f,out,gain,side,target,primary)
     if primary then
         s.handDistance=distance
         s.nearest=math.min(s.nearest or math.huge,distance)
-        if grounded then s.groundNearest=math.min(s.groundNearest or math.huge,distance) end
+        if grounded then
+            s.groundNearest=math.min(s.groundNearest or math.huge,distance)
+            s.handSamples=(s.handSamples or 0)+1
+            if distance<=0.12 then s.nearSamples=(s.nearSamples or 0)+1 end
+        end
     end
     -- Clear the ground before closing across the chest. Let the lift go
     -- as the wrist approaches the moving target, then hold until release.
@@ -115,12 +119,14 @@ local function pullArm(s,f,out,gain,side,target,primary)
             end
         end
     end
+    local guided=grounded and f.guide and f.guide(side,p[hand],aim,gain)
     local error=sub(aim,p[hand])
     local last=s.lastError[side]
     local rate=last and cap(mul(sub(error,last),1/f.dt),4) or zero
     s.lastError[side]=error
     local correction=add(mul(error,grounded and 1180 or 860),mul(rate,grounded and 83 or 61))
     local j=mul(cap(mul(correction,f.dt),grounded and 10 or 7.2),strength)
+    if guided then j=mul(j,0.42) end
     local part,point=hand,p[hand]
     if grounded and p[elbow] then
         part,point=elbow,mix(p[elbow],p[hand],0.88)

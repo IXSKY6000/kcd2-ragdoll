@@ -22,7 +22,11 @@ local function warn(context,message)
     warned[context]=true
     log(context.." : "..tostring(message))
 end
+local function clearGrips()
+    for _,s in pairs(active or {}) do releaseGrips(s) end
+end
 local function reset()
+    clearGrips()
     live,active={},{}
     stats={scans=0,nearby=0,started=0,impulses=0,air=0,joints=0}
     nextScan,lastTime=0,nil
@@ -71,6 +75,7 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
+            if name=="mains" or name=="guide" then clearGrips() end
             cfg[name]=n
             log(name.."="..tostring(n))
             return
@@ -283,14 +288,28 @@ local function advance(id,s,now)
             stats.impulses=stats.impulses+1
         end
     end
+    s.gripTick={}
     local wasAir,previousMode=s.air,s.mode
-    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply)
+    local function guide(side,wrist,aim,gain)
+        return guideArm(e,s,side,wrist,aim,gain)
+    end
+    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply,guide)
+    for _,side in ipairs(sides) do
+        if not ok or not keep or not s.gripTick[side] then releaseGrip(s,side,e) end
+    end
     if not ok then
         -- Missing pose/collision bindings must not cancel the slot fallback
         -- or the independent measurements.
         warn("controle des os",keep)
         s.joints=nil
         return age<0.3
+    end
+    if s.mode=="sol" and not s.gripReport and s.landed and now-s.landed>=0.25 then
+        s.gripReport=true
+        local n=(s.gripTick.L and 1 or 0)+(s.gripTick.R and 1 or 0)
+        local result=n>0 and ("guidage demande "..n) or (s.guideRefused and "guidage refuse" or "sans guide")
+        log("Mains #"..s.number.." | "..result)
+        notice("Mains | "..result)
     end
     if s.restartSpin then
         if request(e,"SetVelocityEx",s.motion,mul(s.restartSpin,cfg.force)) then
@@ -311,6 +330,12 @@ local function advance(id,s,now)
     if not keep then
         local roll=s.rollMax and string.format("%.0f deg",(s.rollMax-s.rollMin)*180/math.pi) or "inconnu"
         local hand=s.nearest and string.format("%.0f cm",s.nearest*100) or "inconnue"
+        if s.handSamples then
+            local pct=math.floor(100*(s.nearSamples or 0)/s.handSamples+0.5)
+            local result=string.format("Main au sol | cible a 12 cm ou moins | %d%%",pct)
+            log(result)
+            if s.showProfile then notice(result) end
+        end
         log(string.format("Bilan #%d | pas vises=%d | amplitude=%s | distance main min=%s",
             s.number,s.steps,roll,hand))
         log(string.format("Sol #%d | reveils demandes=%d | meilleure distance au sol=%s | profil=%s",
@@ -336,6 +361,7 @@ end
 local function tick()
     local hero=player or g_localActor
     if cfg.actif==0 or not hero then
+        clearGrips()
         live,active={},{}
         return 400
     end
@@ -362,7 +388,7 @@ local function tick()
     for id,s in pairs(active) do
         local ok,keep=pcall(advance,id,s,now)
         if not ok then warn("simulation",keep) end
-        if not ok or not keep then active[id]=nil end
+        if not ok or not keep then releaseGrips(s) active[id]=nil end
     end
     if next(live) then return 16 end
     if next(active) then return 33 end
@@ -379,6 +405,7 @@ function mod.start()
         if session~=generation or FedhoriaKCD~=mod then return end
         local ok,delay=pcall(tick)
         if not ok then
+            clearGrips()
             warn("boucle",delay)
             live,active={},{}
             delay=1000

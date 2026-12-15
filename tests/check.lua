@@ -520,7 +520,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("KIWI 0.6.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("MANGUE 0.6.1",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -623,8 +623,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="KIWI")
-    local label="Fedhoria KIWI 0.6.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="MANGUE")
+    local label="Fedhoria MANGUE 0.6.1 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -744,7 +744,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     game:cmd("params")
     assert(table.concat(game.messages," "):match("fed_set.*mains=2.*appuis=1"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 force=1 mains=2 prise=1 ventre=0 reveil=1 roulis=1 sol=3.2 appuis=1"))
+    assert(original:match("FED_CONFIG actif=1 force=1 mains=2 guide=1 prise=1 ventre=0 reveil=1 roulis=1 sol=3.2 appuis=1"))
     set("mains","1.5")
     set("sol","9")
     set("unknown","0")
@@ -753,7 +753,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     set("prise","1,3")
     set("sol","4")
     game:cmd("power")
-    assert(game:cmd("export"):match("force=1.25 mains=1 prise=1.3.*sol=4"))
+    assert(game:cmd("export"):match("force=1.25 mains=1 guide=1 prise=1.3.*sol=4"))
     game:cmd("reset")
     assert(game:cmd("export")==original)
 end)
@@ -784,6 +784,54 @@ check("wakes before arm impulses even without roll, then releases on time",funct
         local last=awake
         game:wait(0.35)
         assert(last==awake)
+    end
+end)
+check("ground guides move the wrist pivots and release on all exit paths",function()
+    for _,exit in ipairs({"time","toggle","guide","reload","revive","air","error","refuse"}) do
+        local game=world()
+        local e=game:npc(2)
+        game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
+        local held,created,updates,removed={},0,0,0
+        function e:SetPhysicParams(kind,t)
+            if kind==11 then
+                assert(held[t.id])
+                held[t.id]=nil
+                removed=removed+1
+            elseif t.action==1 then
+                local point=held[t.id]
+                local delta=v(point.x-t.pivot1.x,point.y-t.pivot1.y,point.z-t.pivot1.z)
+                assert(mag(delta)>0 and mag(delta)<=0.146)
+                updates=updates+1
+                return 0
+            else
+                if exit=="refuse" then return 0 end
+                assert(kind==10 and not held[t.id] and t.max_pull_force>0)
+                assert(t.entity_part_id_1==9 or t.entity_part_id_1==16)
+                held[t.id]=t.pivot
+                created=created+1
+                return t.id
+            end
+        end
+        game:wait(0.08)
+        e.dead=true
+        game:wait(0.33)
+        assert(created==0)
+        for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
+        game:wait(0.52)
+        if exit=="refuse" then
+            assert(created==0 and table.concat(game.hud," "):match("guidage refuse"))
+        else
+            assert(created==2 and updates>4)
+            if exit=="time" then game:wait(3.1)
+            elseif exit=="toggle" then game:cmd("toggle")
+            elseif exit=="guide" then game.FedhoriaKCD.set("guide",0)
+            elseif exit=="reload" then game.restart()
+            elseif exit=="revive" then e.dead=false
+            elseif exit=="air" then game.ground=false
+            else function e:GetWorldPos() error("unloaded") end end
+            game:wait(0.1)
+            assert(removed==2 and not next(held),exit)
+        end
     end
 end)
 print(total.." tests passed")

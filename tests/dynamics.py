@@ -61,7 +61,7 @@ def model():
           </body>"""
     return mj.MjModel.from_xml_string(xml+"</body></worldbody></mujoco>")
 
-def simulate(speed,sign,package,spread=False):
+def simulate(speed,sign,package,spread=False,guided=False):
     m=model()
     d=mj.MjData(m)
     d.qvel[1]=speed
@@ -85,7 +85,8 @@ def simulate(speed,sign,package,spread=False):
     def arr(v):
         return np.array([v.x,v.y,v.z],dtype=float)
     def impulse(idx,pt,direction,n):
-        if idx<0: return
+        # Isolate the guides in the second supine trial.
+        if idx<0 or guided: return
         mj.mj_applyFT(m,d,arr(direction)*(n/m.opt.timestep),np.zeros(3),arr(pt),idx+1,d.qfrc_applied)
     def locate(name):
         xyz=d.body(name).xpos.copy()
@@ -95,6 +96,27 @@ def simulate(speed,sign,package,spread=False):
         v=np.zeros(6)
         mj.mj_objectVelocity(m,d,mj.mjtObj.mjOBJ_BODY,m.body(name).id,v,0)
         return vec(*(v[:3] if angular else v[3:]))
+    # Approximate the native point constraint with a damped, capped spring.
+    grips={}
+    def constrain(kind,params):
+        if kind==11:
+            grips.pop(params.id)
+        elif params.action==1:
+            grips[params.id]["target"]=arr(params.pivot1)
+            grips[params.id]["limit"]=params.max_pull_force
+        else:
+            body=d.body(params.entity_part_id_1+1)
+            local=body.xmat.reshape(3,3).T@(arr(params.pivot)-body.xpos)
+            grips[params.id]=dict(body=body,local=local)
+        return params.id
+    def advance_guides():
+        for grip in grips.values():
+            body=grip["body"]
+            pos=body.xpos+body.xmat.reshape(3,3)@grip["local"]
+            jac=np.empty((3,m.nv))
+            mj.mj_jac(m,d,jac,None,pos,body.id)
+            force=850*(grip["target"]-pos)-60*(jac@d.qvel)
+            d.qfrc_applied[:]+=jac.T@force/max(1,np.linalg.norm(force)/grip["limit"])
     g=lua.globals()
     g.locate,g.impulse,g.velocity=locate,impulse,velocity
     g.names=lua.table_from([m.body(i).name for i in range(1,m.nbody)])
@@ -127,6 +149,12 @@ def simulate(speed,sign,package,spread=False):
                 GetEntity=function() return npc end,
                 GetEntitiesInSphere=function() return {npc} end,LogAlways=function(m) report(m) end}
     """)
+    if guided:
+        g.constrain=constrain
+        lua.execute("""
+            PHYSICPARAM_CONSTRAINT,PHYSICPARAM_REMOVE_CONSTRAINT=10,11
+            function npc:SetPhysicParams(kind,params) return constrain(kind,params) end
+        """)
     logs=[]
     g.report=logs.append
     lua.execute(code)
@@ -141,9 +169,15 @@ def simulate(speed,sign,package,spread=False):
     for i in range(1,151):
         g.time=i*.034
         g.callback()
-        mj.mj_step(m,d)
-        d.qfrc_applied[:]=0
-        mj.mj_step(m,d,nstep=16)
+        if grips:
+            for _ in range(17):
+                advance_guides()
+                mj.mj_step(m,d)
+                d.qfrc_applied[:]=0
+        else:
+            mj.mj_step(m,d)
+            d.qfrc_applied[:]=0
+            mj.mj_step(m,d,nstep=16)
         if spread and .6<g.time<2.8:
             target=d.body("pelvis").xpos*.4+arr(locate("chest"))*.6
             target+=d.body("chest").xmat.reshape((3,3))[:,1]*.15
@@ -155,7 +189,8 @@ def simulate(speed,sign,package,spread=False):
             travel=max(travel,abs(foot[1]))
     if spread:
         median=np.median(distances,axis=0)
-        print("Supine, no hit, roll off, median wrist distances (m)",median)
+        assert not grips
+        print("Guide only" if guided else "Impulses only","supine wrist distances (m)",median)
         assert np.max(median)<.24
         return
     report="\n".join(logs)
@@ -176,6 +211,7 @@ if __name__=="__main__":
     from build import build
     package=build(True,flat=True)
     simulate(0,1,package,spread=True)
+    simulate(0,1,package,spread=True,guided=True)
     for sign in (-1,1):
         for speed in (0,.8,1.7):
             simulate(speed,sign,package)
