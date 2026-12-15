@@ -137,8 +137,10 @@ local function readPose(e,s)
         local point = vector(optional(e,"GetBonePos",j.name))
         if point and length(sub(point,root)) < 3.5 then
             p[key] = point
-            local w = vector(optional(e,"GetBoneAngularVelocity",0,j.name))
-            if w and dot(w,w)>1e-8 then spin[key]=w end
+            if key=="chest" then
+                local w = vector(optional(e,"GetBoneAngularVelocity",0,j.name))
+                if w and dot(w,w)>1e-8 then spin.chest=w end
+            end
         else
             s.unread[key]=true
         end
@@ -148,7 +150,6 @@ local function readPose(e,s)
     local head = p.head or vector(optional(e.actor,"GetHeadPos"))
     if head and length(sub(head,root))>3 then head=nil end
     if not p.pelvis and p.Lhip and p.Rhip then p.pelvis=mix(p.Lhip,p.Rhip,0.5) end
-    -- A synthetic standing pose is unsuitable as an attachment after a fall.
     -- Recover the trunk from the shoulders and head before using root offsets.
     local shoulders=p.Lshoulder and p.Rshoulder and mix(p.Lshoulder,p.Rshoulder,0.5)
     local upper=shoulders or p.neck or p.chest
@@ -157,14 +158,12 @@ local function readPose(e,s)
     if upper and lower then axis=unit(sub(upper,lower))
     elseif upper and head then axis=unit(sub(head,upper))
     elseif lower and head then axis=unit(sub(head,lower)) end
-    s.synthetic=not (lower or upper)
-    s.trunkKnown=axis and length(axis)>0.9 or false
-    if not s.trunkKnown then axis=up end
+    if not axis or length(axis)<0.9 then axis=up end
     p.pelvis=lower or (upper and sub(upper,mul(axis,p.chest and 0.37 or 0.51)))
         or add(root,mul(up,0.92))
     p.head=head or add(p.pelvis,mul(axis,0.65))
     p.chest=p.chest or mix(p.pelvis,p.head,0.55)
-    return p,spin,center
+    return p,spin
 end
 
 local function probe(e,point,depth)
@@ -175,17 +174,17 @@ local function probe(e,point,depth)
     return hits[1] or false
 end
 
-local function contact(e,s,p,v)
+local function contact(e,s,p)
     local hit,err = probe(e,p.chest,1.85)
     if err then s.probeError=err end
-    if hit==nil then return v.z > -2,false,nil end
+    if hit==nil then return nil,false,nil end
     local function floor(h)
         return h and (not h.normal or h.normal.z>=0.5)
     end
     -- Feet, knees and hands alone do not mark the end of a fall.
     local height=floor(hit) and hit.dist or nil
     local touching=(height and height<0.20) or floor(probe(e,p.pelvis,0.18))
-        or floor(probe(e,p.head,0.14))
+        or floor(probe(e,p.head,s.landed and 0.24 or 0.19))
     return floor(hit) or touching,touching,height
 end
 
@@ -196,8 +195,8 @@ local function boneVelocity(e,s,key,fallback)
     return fallback
 end
 
-local function simulate(e,s,now,dt,output)
-    local p,spin,center = readPose(e,s)
+local function simulate(e,s,now,dt,output,push)
+    local p,spin = readPose(e,s)
     if not p then return false end
     local missing=not (p.Lhand and p.Rhand and p.Lelbow and p.Relbow)
     local velocity = vector(optional(e,"GetVelocity")) or zero
@@ -205,8 +204,7 @@ local function simulate(e,s,now,dt,output)
         velocity=mul(sub(p.pelvis,s.previous.pelvis),1/dt)
     end
     velocity=boneVelocity(e,s,"pelvis",velocity)
-    s.motion=velocity
-    local ground,impact,height = contact(e,s,p,velocity)
+    local ground,impact,height = contact(e,s,p)
     if missing then
         local root=vector(optional(e,"GetWorldPos"))
         local age=now-s.start
@@ -215,38 +213,28 @@ local function simulate(e,s,now,dt,output)
             local attempts=s.retries
             recoverArms(e,s,root,age,landed)
             if attempts~=s.retries then
-                p,spin,center=readPose(e,s)
+                p,spin=readPose(e,s)
                 if not p then return false end
-                ground,impact,height=contact(e,s,p,velocity)
+                ground,impact,height=contact(e,s,p)
             end
         end
     end
-    if s.synthetic then height=nil end
     local water
-    if (s.air or not ground) and CryAction and CryAction.GetWaterInfo then
+    if CryAction and CryAction.GetWaterInfo then
         local ok,level=pcall(CryAction.GetWaterInfo,p.pelvis)
         if ok then water=level end
     end
-    -- Sample each ankle separately and also the proposed landing spot.
-    -- A missed ray must never turn into an invisible supporting plane.
-    local function floorAt(point)
-        local origin=add(point,mul(up,0.28))
-        local hit=probe(e,origin,0.88)
-        if hit and (not hit.normal or hit.normal.z>=0.58) then
-            if type(hit.dist)=="number" then return origin.z-hit.dist end
-            if vector(hit.pos) then return hit.pos.z end
-        end
-    end
     local frame = {
         now=now, dt=dt, pos=p, spin=spin, velocity=velocity,
-        center=center, floorAt=floorAt,
+        push=push,
         wake=function()
             if e.AwakePhysics and pcall(e.AwakePhysics,e,1) then s.wakes=(s.wakes or 0)+1 end
-            if cfg.guide==1 and s.joints.pelvis then
+            if s.joints.pelvis then
                 optional(e,"AwakeCharacterPhysics",0,s.joints.pelvis.name,1)
             end
         end,
         ground=ground, height=height, contact=impact, wet=type(water)=="number" and water>p.pelvis.z
     }
+    s.previous=p
     return Fedh.step(s,frame,output)
 end

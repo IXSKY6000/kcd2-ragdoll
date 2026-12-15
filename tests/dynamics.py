@@ -1,7 +1,6 @@
 """Optional physics smoke test: standalone articulated proxy on a level plane.
 Needs Python, numpy, mujoco 3.3 and lupa with Lua 5.1. No game assets.
 """
-import re
 from pathlib import Path
 import zipfile
 import io
@@ -61,15 +60,15 @@ def model():
           </body>"""
     return mj.MjModel.from_xml_string(xml+"</body></worldbody></mujoco>")
 
-def simulate(speed,sign,package,spread=False,guided=True):
+def simulate(package,pose,binding="SetVelocityEx",speed=0,arms=1):
     m=model()
     d=mj.MjData(m)
     d.qvel[1]=speed
-    if spread:
-        # Start supine with both arms extended sideways. No prior hand drive.
+    if pose!="standing":
+        # Start with both arms extended sideways.
         half=np.sqrt(.5)
         d.qpos[2]=.16
-        d.qpos[3:7]=[half,half,0,0]
+        d.qpos[3:7]=[half,half if pose=="supine" else -half,0,0]
         for side,direction in [("L",1),("R",-1)]:
             j=m.body(side+"shoulder").jntadr[0]
             a=m.jnt_qposadr[j]
@@ -95,7 +94,15 @@ def simulate(speed,sign,package,spread=False,guided=True):
         v=np.zeros(6)
         mj.mj_objectVelocity(m,d,mj.mjtObj.mjOBJ_BODY,m.body(name).id,v,0)
         return vec(*(v[:3] if angular else v[3:]))
+    pulses=[]
+    def launch(v,w):
+        pulses.append(g.time)
+        d.qvel[:3]=arr(v)
+        d.qvel[3:]=0
+        if w is not None:
+            d.qvel[3:6]=d.body("pelvis").xmat.reshape((3,3)).T @ arr(w)
     g=lua.globals()
+    g.launch,g.binding=launch,binding
     g.locate,g.impulse,g.velocity=locate,impulse,velocity
     g.names=lua.table_from([m.body(i).name for i in range(1,m.nbody)])
     g.center=lambda:vec(*d.subtree_com[1])
@@ -118,7 +125,9 @@ def simulate(speed,sign,package,spread=False,guided=True):
         function npc:GetBoneVelocity(slot,name) return velocity(key(name),false) end
         function npc:GetBoneAngularVelocity(slot,name) return velocity(key(name),true) end
         function npc:AddImpulse(id,p,dir,n) impulse(id,p,dir,n) end
-        SinglePlayer={Client={OnHit=function() end}}
+        if binding~="AddImpulse" then
+            npc[binding]=function(self,v,w) launch(v,w) end
+        end
         Physics={RayWorldIntersection=function(p,v)
             if p.z>=0 and p.z<=-v.z then return {{dist=p.z}} end
             return {}
@@ -135,52 +144,39 @@ def simulate(speed,sign,package,spread=False,guided=True):
     g.report=logs.append
     lua.execute(code)
     g.callback()
-    if not spread:
-        g.SinglePlayer.Client.OnHit(g.SinglePlayer.Client,lua.table(target=g.npc,pos=vec(.075*sign,.105,1.26)))
-    else:
-        g.FedhoriaKCD.set("roulis","0")
-    distances=[]
-    early=[]
-    if not guided: g.FedhoriaKCD.set("guide","0")
-    swing="Rankle" if sign>0 else "Lankle"
-    height,travel,peak=0,0,0
+    g.FedhoriaKCD.set("bras",str(arms))
+    angles,heights,wrist=[],[],[]
+    rolling=False
     for i in range(1,151):
         g.time=i*.034
+        start=len(logs)
         g.callback()
+        for line in logs[start:]:
+            if " | sol | " in line: rolling=True
+            if " | repos | " in line: rolling=False
         mj.mj_step(m,d)
         d.qfrc_applied[:]=0
         mj.mj_step(m,d,nstep=16)
-        if g.time<1:
-            early.append(np.array([arr(velocity(j,True)) for j in ("chest","Lshoulder","Rshoulder","Lelbow","Relbow")]))
-        if spread and .6<g.time<2.8:
-            target=d.body("pelvis").xpos*.4+arr(locate("chest"))*.6
-            target+=d.body("chest").xmat.reshape((3,3))[:,1]*.13
-            distances.append([np.linalg.norm(d.body(k+"hand").xpos-target) for k in ("L","R")])
-        peak=max(peak,d.body("pelvis").xpos[2])
-        if g.time<.44:
-            foot=d.body(swing).xpos
-            height=max(height,foot[2])
-            travel=max(travel,abs(foot[1]))
-    assert not g.worldPins
-    if spread:
-        median=np.median(distances,axis=0)
-        print("Cord" if guided else "No cord","supine wrist distances (m)",median)
-        if guided: assert np.max(median)<.14
-        return median
-    changes=np.diff(early,axis=0)
-    rms=np.sqrt(np.mean(changes**2))
-    print(f"First second RMS angular velocity change {rms:.2f} rad/s")
-    assert rms<2.5
+        if rolling:
+            chest=d.body("chest")
+            angles.append(np.degrees(np.arcsin(chest.xmat[6])))
+            heights.append(d.body("pelvis").xpos[2])
+            wrist.append((d.body("Lhand").xpos-chest.xpos) @ chest.xmat.reshape((3,3)))
     report="\n".join(logs)
-    match=re.search(r"pas vises=(\d+) .*amplitude=(\d+) deg .*distance main min=(\d+) cm",report)
-    assert match and "repos" in report,report
-    steps,arc,hand=map(int,match.groups())
-    print(f"v={speed:.1f} side={sign:+} steps={steps} foot z={height:.2f} m "
-          f"foot travel={travel:.2f} m roll={arc} deg nearest hand={hand} cm")
-    assert steps>=1 and peak<1.01 and d.body("pelvis").xpos[2]<.45
-    assert 35<=arc<=165 and hand<14
-    if speed==0:
-        assert height>.12 and travel>.12
+    assert not g.worldPins and "repos" in report and len(angles)>0,report
+    low,high,peak=min(angles),max(angles),max(heights)
+    displacement=np.linalg.norm(np.ptp(wrist,axis=0))
+    print(f"{pose:>8} {binding:>13} speed={speed:.1f} arms={arms} "
+          f"roll={low:.0f}..{high:.0f} deg peak pelvis={peak:.2f} m "
+          f"wrist range={displacement:.2f} m pulses={pulses}")
+    assert "refuse" not in report and "controle des os" not in report,report
+    assert low < -8 and high > 8 and 35 < high-low < 120
+    assert peak < (.55 if pose=="standing" else .25)
+    assert .1 < displacement < .95
+    assert len(pulses)==(0 if binding=="AddImpulse" else 2)
+    if pulses: assert .54 <= pulses[1]-pulses[0] <= .60
+    assert 30<=len(angles)<=33
+    return displacement
 
 if __name__=="__main__":
     root=Path(__file__).resolve().parents[1]
@@ -188,9 +184,10 @@ if __name__=="__main__":
     sys.path.insert(0,str(root))
     from build import build
     package=build(True,flat=True)
-    free=simulate(0,1,package,spread=True,guided=False)
-    pulled=simulate(0,1,package,spread=True,guided=True)
-    assert np.all(pulled<free)
-    for sign in (-1,1):
-        for speed in (0,.8,1.7):
-            simulate(speed,sign,package)
+    for pose in ("supine","prone"):
+        for binding in ("SetVelocityEx","SetVelocity","AddImpulse"):
+            travel=simulate(package,pose,binding)
+            if pose=="supine" and binding=="SetVelocityEx": active=travel
+    for speed in (-1.6,-.8,.8,1.6):
+        simulate(package,"standing",speed=speed)
+    assert active > simulate(package,"supine",arms=0)+.03

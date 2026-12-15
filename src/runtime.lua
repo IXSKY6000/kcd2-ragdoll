@@ -38,7 +38,7 @@ local function describeArm(s,side)
 end
 local function reset()
     live,active={},{}
-    stats={scans=0,nearby=0,started=0,impulses=0,air=0,joints=0}
+    stats={scans=0,nearby=0,started=0,impulses=0,rolls=0,joints=0}
     nextScan,lastTime=0,nil
     lastNotice=nil
     warned={}
@@ -47,9 +47,9 @@ reset()
 
 function mod.status()
     notice(string.format("PNJ %d | Chutes %d",stats.nearby,stats.started))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d os=%d impulsions=%d libres=%d",
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d os=%d impulsions=%d roulis=%d",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        stats.joints,stats.impulses,stats.air))
+        stats.joints,stats.impulses,stats.rolls))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -90,7 +90,7 @@ function mod.set(name,value,extra)
             return
         end
     end
-    log("Utilise fed_params puis fed_set prise 1.3")
+    log("Utilise fed_params puis fed_set sol 1.5")
 end
 
 function mod.reset()
@@ -113,7 +113,6 @@ local function observe(e,now,fresh)
     if state=="live" or (state=="out" and hp and hp>0) then
         local record=old or {id=id}
         if fresh then
-            record.velocity=vector(optional(e,"GetVelocity")) or zero
             fresh[id]=record
         end
         record.time,record.hp,record.source=now,hp,source
@@ -123,25 +122,14 @@ local function observe(e,now,fresh)
     local crossed=hp and hp<=0 and old.hp and old.hp>0 and source==old.source
     if state~="dead" and not crossed then return end
     live[id]=nil
-    local recent=old.hitTime and now-old.hitTime<0.55
-    local hit=recent and old.hit or nil
     local front=vector(optional(e,"GetDirectionVector")) or vec(0,1,0)
-    local velocity=vector(optional(e,"GetVelocity")) or zero
-    if length(flat(velocity))<0.01 then velocity=old.velocity or zero end
-    local s=Fedh.new(now,velocity,front,hit)
+    local s=Fedh.new(now,front)
     s.id,s.time,s.crossed,s.source=id,now,crossed,source
     s.residual={}
     active[id]=s
     stats.started=stats.started+1
-    s.hitPart=recent and old.hitPart or nil
     s.number=stats.started
     s.joints,stats.joints,s.boneSample=rig(e)
-    -- Store the hit in the still-animated pose before a profile switch can
-    -- move the skeleton. Never let a failed optional sample block the switch.
-    if hit or s.hitPart then
-        local ok,p=pcall(readPose,e,s)
-        if ok and p then pcall(locateHit,s,p) end
-    end
     local before=profileOf(e.actor)
     local method=transition(e,s,1)
     s.nextStage=2
@@ -151,9 +139,9 @@ local function observe(e,now,fresh)
         notice(reason.." | "..method)
         lastNotice=now
     end
-    log(string.format("Chute #%d, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s, impact=%s",
+    log(string.format("Chute #%d, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s",
         stats.started,reason,tostring(old.hp),tostring(hp),tostring(source),
-        tostring(before),method,tostring(hit~=nil)))
+        tostring(before),method))
     log(string.format("Squelette %d os, pieds=%s, mains=%s",stats.joints,
         tostring(s.joints.Lankle~=nil and s.joints.Rankle~=nil),
         tostring(s.joints.Lhand~=nil and s.joints.Rhand~=nil)))
@@ -165,19 +153,8 @@ local function scheduleImpact(hit)
     if not hit then return end
     local id=hit.target and hit.target.id or hit.targetId
     if not id then return end
-    local pos=vector(hit.pos) or vector(hit.hitPos)
-    local part=hit.ipart or hit.partId
-    if type(part)~="number" or part<0 then part=nil end
-    local now=nowSeconds()
-    local s=active[id]
-    if s and now-s.start<=0.25 and (pos or part) and not (s.anchor and s.anchor.measured) then
-        s.hit,s.hitPart,s.anchor,s.side=pos,part,nil,nil
-        return
-    end
     local entry=live[id]
-    if not entry then return end
-    entry.hit,entry.hitPart,entry.hitTime=pos,part,now
-    if entry.queued then return end
+    if not entry or entry.queued then return end
     local token=generation
     Script.SetTimer(1,function()
         entry.queued=nil
@@ -254,7 +231,7 @@ local function advance(id,s,now)
     local state,hp,source=life(e)
     if state~="dead" and not (s.crossed and source==s.source and hp and hp<=0) then return false end
     s.time=now
-    local age=now-s.originTime
+    local age=now-s.start
     -- Give the actor transition a frame. If it is rejected or overwritten,
     -- try the alternative binding, then physicalize the character slot once.
     if s.nextStage and age>=(s.nextStage==2 and 0.045 or 0.115) then
@@ -293,16 +270,27 @@ local function advance(id,s,now)
             impulse=add(impulse,mul(direction,dot(pending,direction)))
         end
         local n=length(impulse)
-        if n*cfg.force<minimum then
+        -- One-off arm taps cannot be accumulated on the next frame.
+        if n*cfg.force<minimum and channel:sub(1,4)=="roll" then
             residual[channel]=impulse
         elseif n>0.015 and n<100 and vector(point) then
             local joint=s.joints[key]
-            e:AddImpulse(joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*cfg.force)
-            stats.impulses=stats.impulses+1
+            if request(e,"AddImpulse",joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*cfg.force) then
+                stats.impulses=stats.impulses+1
+            else
+                warn("impulsions","AddImpulse refuse")
+            end
         end
     end
-    local wasAir,previousMode=s.air,s.mode
-    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply)
+    local function push(v,w)
+        local binding="impulsions seules"
+        if request(e,"SetVelocityEx",v,w) then binding="SetVelocityEx"
+        elseif request(e,"SetVelocity",v) then binding="SetVelocity" end
+        s.turns=s.turns+1
+        log(string.format("Roulis #%d | poussee %d | %s | vz %.2f",s.number,s.turns,binding,v.z))
+    end
+    local previousMode=s.mode
+    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply,push)
     if not ok then
         -- Missing pose/collision bindings must not cancel the slot fallback
         -- or the independent measurements.
@@ -319,46 +307,12 @@ local function advance(id,s,now)
         lastArms="Bras #"..s.number.." | "..arms.." | "..(s.boneSample or "")
         log(lastArms)
     end
-    if s.mode=="sol" and not s.gripReport and s.landed and now-s.landed>=0.25 then
-        s.gripReport=true
-        local n=(s.cords.L and 1 or 0)+(s.cords.R and 1 or 0)
-        local result="cordes "..n
-        if not e.AddImpulse then result="impulsions indisponibles"
-        elseif cfg.guide==0 then result="cordes off"
-        elseif s.trunkKnown==false then result="torse indisponible" end
-        log("Mains #"..s.number.." | "..result)
-        notice("Mains | "..result)
-    end
-    if s.restartSpin then
-        if request(e,"SetVelocityEx",s.motion,mul(s.restartSpin,cfg.force)) then
-            log("Relance du roulis #"..s.number)
-        end
-        s.restartSpin=nil
-    end
-    if s.anchor and s.reportedAnchor~=s.anchor then
-        s.reportedAnchor=s.anchor
-        local target=s.anchor.approx and "os touche" or s.anchor.measured and "impact" or "ventre par defaut"
-        log(string.format("Chute #%d | main=%s | %s | %s-%s",s.number,
-            s.reachSide or "indisponible",target,s.anchor.a,s.anchor.b))
-    end
-    if s.step and s.reportedStep~=s.step then
-        s.reportedStep=s.step
-        log(string.format("Chute #%d | pas vise %d %s | %.2f s",s.number,s.steps,s.step.side,age))
-    end
     if not keep then
-        local roll=s.rollMax and string.format("%.0f deg",(s.rollMax-s.rollMin)*180/math.pi) or "inconnu"
-        local hand=s.nearest and string.format("%.0f cm",s.nearest*100) or "inconnue"
-        if s.handSamples then
-            local pct=math.floor(100*(s.nearSamples or 0)/s.handSamples+0.5)
-            local result=string.format("Main au sol | cible a 12 cm ou moins | %d%%",pct)
-            log(result)
-            if s.showProfile then notice(result) end
-        end
-        log(string.format("Bilan #%d | pas vises=%d | amplitude=%s | distance main min=%s",
-            s.number,s.steps,roll,hand))
-        log(string.format("Sol #%d | reveils demandes=%d | meilleure distance au sol=%s | profil=%s",
-            s.number,s.wakes or 0,s.groundNearest and string.format("%.0f cm",s.groundNearest*100)
-            or "inconnue",profileOf(e.actor) or "inconnu"))
+        local roll=s.rollMax and string.format("%.0f deg",(s.rollMax-s.rollMin)*180/math.pi) or "inconnue"
+        log(string.format("Bilan #%d | poussees=%d | amplitude=%s | reveils=%d",
+            s.number,s.turns,roll,s.wakes or 0))
+        if s.showProfile and s.groundNotice then notice("Repos | amplitude "..roll) end
+        if not s.landed and age>=12 then notice("Sol non detecte") end
     end
     if s.probeError then warn("sol",s.probeError) end
     if s.mode~=previousMode or not keep then
@@ -366,16 +320,13 @@ local function advance(id,s,now)
         log(string.format("Chute #%d | %s | %.2f s",s.number,mode,age))
         if mode=="sol" and not s.groundNotice then
             s.groundNotice=true
-            local hand=cfg.mains==0 and "off" or s.reachSide and (cfg.ventre==1 and "ventre" or s.anchor.approx and "os" or s.anchor.measured and "impact" or "ventre") or "indisponible"
-            local key=s.reachSide and s.reachSide.."hand"
-            if cfg.mains>0 and key and not s.previous[key] then hand="relais avant-bras"
-            elseif cfg.mains>0 and key and s.joints[key] and s.joints[key].proxy then hand="repere doigt" end
-            notice("Sol | pas vises "..s.steps.." | main "..hand)
+            stats.rolls=stats.rolls+1
+            local action=cfg.roulis>0 and "roulis" or "bras"
+            notice(string.format("Sol | %s %.1f s",action,s.duration))
             lastNotice=now
         end
     end
     s.residual=residual
-    if s.air and not wasAir then stats.air=stats.air+1 end
     return keep
 end
 
@@ -436,7 +387,7 @@ end
 
 log("Version chargee")
 if System.AddCCommand then
-    pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set prise 1.3")
+    pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set sol 1.5")
     for key,help in pairs({os="Diagnostic des bras du dernier PNJ",params="Afficher tous les reglages",export="Exporter dans kcd.log",
         reset="Restaurer les reglages par defaut",status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
