@@ -4,7 +4,7 @@
 
 ## Installer
 
-1. Ferme le jeu et garde une sauvegarde de test. [Télécharge le ZIP du mod](https://github.com/IXSKY6000/kcd2-ragdoll/releases/download/v0.1.0/Fedhoria-KCD-0.1.0.zip).
+1. Ferme le jeu et garde une sauvegarde de test. [Télécharge le ZIP du mod](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.1.0.zip).
 2. Ouvre le dossier de KCD II qui contient `Bin` et `Data`. Crée `Mods` s’il manque. Extrais le ZIP **dans `Mods`**. Laisse le fichier `.pak` intact.
 3. Si tu as déjà un fichier `Mods/mod_order.txt`, ajoute une ligne `fedhoria_kcd`. Sans ce fichier, le chargement est automatique.
 4. Lance le jeu puis charge ta sauvegarde. Aucun modèle de Garry’s Mod, chargeur de DLL ou autre mod n’est requis.
