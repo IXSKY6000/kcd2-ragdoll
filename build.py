@@ -3,6 +3,7 @@ import io
 import pathlib
 import zipfile
 import xml.etree.ElementTree as ET
+from death_tables import patches
 
 ROOT = pathlib.Path(__file__).resolve().parent
 DIST = ROOT / "dist"
@@ -29,7 +30,7 @@ def build():
         (ROOT / f"src/{part}.lua").read_bytes()
         for part in ("controller", "cryengine", "runtime")
     )
-    pak = archive({entry: source})
+    pak = archive({entry: source, **patches(name)})
     package = archive({
         f"{name}/mod.manifest": manifest,
         f"{name}/Data/{name}.pak": pak,

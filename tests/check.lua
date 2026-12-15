@@ -295,7 +295,9 @@ check("sub-threshold pulls accumulate, paired torso corrections stay balanced",f
     game:wait(0.08)
     game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
     e.dead=true
-    game:wait(0.12)
+    -- Hit handling now starts at t=81 ms. Inspect the first physics tick at 150 ms.
+    game:wait(0.08)
+    assert(#e.pushes>0)
     local function handCount()
         local n=0
         for _,push in ipairs(e.pushes) do
@@ -325,5 +327,90 @@ check("a partial skeleton or a disappearing NPC cannot stop its neighbours",func
     game:wait(0.4)
     assert(#a.pushes>0 and #b.pushes==0 and #c.pushes>0)
     assert(#game.queue==1)
+end)
+local function instrument(e,profile)
+    e.stops,e.requests,e.direct=0,0,0
+    e.profile=profile
+    function e:StopAnimation(slot,layer)
+        assert(slot==0 and layer==0 and self.dead)
+        self.stops=self.stops+1
+    end
+    function e.actor:GetPhysicalizationProfile() return e.profile end
+    function e.actor:SetPhysicalizationProfile(name)
+        assert(name=="ragdoll" and e.dead)
+        e.requests=e.requests+1
+        e.profile=name
+    end
+    function e.actor:RagDollize()
+        e.direct=e.direct+1
+        e.profile="ragdoll"
+    end
+end
+check("lethal hit stops playback on the next timer before the proximity scan",function()
+    local game=world()
+    local e=game:npc(2)
+    instrument(e,"alive")
+    game:wait(0.06)
+    game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
+    game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
+    assert(e.requests==0 and e.stops==0)
+    e.dead=true
+    game:wait(0.005)
+    assert(e.stops==1 and e.requests==1 and e.profile=="ragdoll")
+    game:wait(0.5)
+    assert(e.stops==1 and e.requests==1 and e.direct==0 and #e.pushes>0)
+end)
+check("no interruption of a native ragdoll or old corpse",function()
+    local game=world()
+    local e,old=game:npc(2),game:npc(3)
+    instrument(e,"RagDoll")
+    instrument(old,"alive")
+    old.dead=true
+    game:wait(0.08)
+    e.dead=true
+    game:wait(0.3)
+    assert(#e.pushes>0 and e.stops+e.direct+e.requests==0)
+    assert(old.stops+old.direct+old.requests==0)
+end)
+check("no forced transition after a nonlethal hit, knockout or reload",function()
+    local game=world()
+    local e=game:npc(2)
+    instrument(e,"alive")
+    game:wait(0.08)
+    game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
+    game:wait(0.01)
+    assert(e.requests+e.direct==0)
+    game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
+    e.out=true
+    game:wait(0.01)
+    assert(e.requests+e.direct==0)
+    e.out=false
+    game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
+    game.restart()
+    e.dead=true
+    game:wait(0.5)
+    assert(e.stops+e.requests+e.direct==0)
+end)
+check("one retry when animation keeps the actor alive, no loop",function()
+    local game=world()
+    local e=game:npc(2,"NPC_Female")
+    instrument(e,"alive")
+    function e.actor:SetPhysicalizationProfile() e.requests=e.requests+1 end
+    function e.actor:RagDollize() e.direct=e.direct+1 end
+    game:wait(0.08)
+    e.dead=true
+    game:wait(0.9)
+    assert(e.requests==1 and e.direct==1 and e.stops==2)
+end)
+check("missing profile getter and setter fall back to actor ragdoll",function()
+    local game=world()
+    local e=game:npc(2)
+    instrument(e,nil)
+    e.actor.SetPhysicalizationProfile=nil
+    e.actor.GetPhysicalizationProfile=nil
+    game:wait(0.08)
+    e.dead=true
+    game:wait(0.6)
+    assert(e.direct==1 and e.stops==1)
 end)
 print(total.." tests passed")

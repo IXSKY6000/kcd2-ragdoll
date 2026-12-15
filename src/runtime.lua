@@ -1,4 +1,4 @@
--- Single timer, per-session state. Keep no entity references across loads.
+-- One polling loop per session. Pending impact callbacks validate their live record.
 local mod = {}
 FedhoriaKCD = mod
 local enabled, scale = true, 1
@@ -40,23 +40,6 @@ local function nowSeconds()
     return System.GetCurrTime()
 end
 
--- Preserve the game's OnHit and any earlier wrapper. Only keep a short-lived
--- point for an NPC already observed alive. The event is optional in retail.
-local wrappedClient
-local function listenHits()
-    local client = SinglePlayer and SinglePlayer.Client
-    if not client or type(client.OnHit)~="function" or client==wrappedClient then return end
-    local previous=client.OnHit
-    wrappedClient=client
-    client.OnHit=function(self,hit,...)
-        local entry=hit and live[hit.target]
-        if entry then
-            entry.hit,entry.hitTime=vector(hit.pos),nowSeconds()
-        end
-        return previous(self,hit,...)
-    end
-end
-
 local function excluded(e)
     if e==player or e==g_localActor or not e.actor or not e.id then return true end
     if e.class~="NPC" and e.class~="NPC_Female" then return true end
@@ -65,21 +48,56 @@ local function excluded(e)
         or (e.actor.IsUnconscious and e.actor:IsUnconscious())
 end
 
+local function profileOf(actor)
+    local value=optional(actor,"GetPhysicalizationProfile")
+    if type(value)=="string" then return string.lower(value) end
+end
+
+-- The two data patches select HitDeath/ragdoll before playback. For an
+-- already started death reaction, stop only the character's base layer.
+-- Use actor-level transitions to keep physics under the game's ownership.
+local function forceRagdoll(e,before,retry)
+    local actor=e.actor
+    if before=="ragdoll" then return "natif" end
+    local setter=type(actor.SetPhysicalizationProfile)=="function"
+    local direct=type(actor.RagDollize)=="function"
+    if not setter and not direct then return "XML seul" end
+    optional(e,"StopAnimation",0,0)
+    local method
+    if direct and (not setter or retry) then
+        method="RagDollize"
+        local ok,result=pcall(actor.RagDollize,actor)
+        if not ok or result==false then warn(method,result) end
+    else
+        method="SetPhysicalizationProfile"
+        local ok,result=pcall(actor.SetPhysicalizationProfile,actor,"ragdoll")
+        if not ok or result==false then
+            warn(method,result)
+            if direct then
+                method="RagDollize"
+                optional(actor,method)
+            end
+        end
+    end
+    return method
+end
+
 local function observe(e,now,fresh)
     if excluded(e) then return end
     local dead=e.actor:IsDead()
     local old=live[e]
     if dead==false or dead==0 then
+        if not fresh then return end
         local record=old or {}
         record.velocity=vector(optional(e,"GetVelocity")) or zero
-        record.time=now
+        record.time,record.id=now,e.id
         fresh[e]=record
         stats.nearby=stats.nearby+1
         return
     end
     if dead~=true and dead~=1 then return end
     if not old or now-old.time>0.35 or active[e] then return end
-    if type(e.AddImpulse)~="function" then warn("AddImpulse","indisponible") return end
+    live[e]=nil
     local hit=old.hitTime and now-old.hitTime<0.35 and old.hit or nil
     local front=vector(optional(e,"GetDirectionVector")) or vec(0,1,0)
     local velocity=vector(optional(e,"GetVelocity")) or zero
@@ -87,16 +105,51 @@ local function observe(e,now,fresh)
     local s=Fedh.new(now,velocity,front,hit)
     s.id,s.time=e.id,now
     s.residual={}
-    local profile=optional(e.actor,"GetPhysicalizationProfile")
-    if profile=="alive" and e.actor.RagDollize then
-        optional(e.actor,"RagDollize")
-    end
+    local profile=profileOf(e.actor)
+    local transition=forceRagdoll(e,profile,false)
+    if transition~="XML seul" then s.verifyAt=now+0.06 end
+    if type(e.AddImpulse)~="function" then warn("AddImpulse","indisponible") return end
     s.joints,stats.joints=rig(e)
     active[e]=s
     stats.started=stats.started+1
-    log(string.format("Chute #%d, %d os reconnus, %s, profil=%s, impact=%s",
+    log(string.format("Chute #%d, %d os reconnus, %s, profil=%s, transition=%s, impact=%s",
         stats.started,stats.joints,s.running and "course" or "ressorts",
-        tostring(profile),tostring(hit~=nil)))
+        tostring(profile),transition,tostring(hit~=nil)))
+end
+
+-- Check once on the next timer after OnHit, before the next 100 ms scan.
+-- Retain neither the engine's hit object nor an entity across save loads.
+local function scheduleImpact(hit)
+    local target=hit and hit.target
+    local entry=live[target]
+    if not entry then return end
+    entry.hit,entry.hitTime=vector(hit.pos),nowSeconds()
+    if entry.queued then return end
+    local token=generation
+    Script.SetTimer(1,function()
+        entry.queued=nil
+        if not enabled or token~=generation then return end
+        local targetNow=System.GetEntity(entry.id)
+        if targetNow and live[targetNow]==entry and not active[targetNow] then
+            local ok,err=pcall(observe,targetNow,nowSeconds(),nil)
+            if not ok then warn("impact",err) end
+        end
+    end)
+    entry.queued=true
+end
+
+-- Preserve the game's OnHit and any earlier wrapper even on a timer error.
+local wrappedClient
+local function listenHits()
+    local client = SinglePlayer and SinglePlayer.Client
+    if not client or type(client.OnHit)~="function" or client==wrappedClient then return end
+    local previous=client.OnHit
+    wrappedClient=client
+    client.OnHit=function(self,hit,...)
+        local ok,err=pcall(scheduleImpact,hit)
+        if not ok then warn("OnHit",err) end
+        return previous(self,hit,...)
+    end
 end
 
 local function scan(hero,now)
@@ -128,6 +181,15 @@ local function advance(e,s,now)
     if dt<=0 then return true end
     if dt>0.35 then return false end
     s.time=now
+    if s.verifyAt and now>=s.verifyAt then
+        s.verifyAt=nil
+        local profile=profileOf(e.actor)
+        -- Retry once if the animation system reclaimed the live profile.
+        if profile=="alive" or profile=="unragdoll" then
+            local method=forceRagdoll(e,profile,true)
+            log("Seconde demande via "..method..", profil="..tostring(profileOf(e.actor)))
+        end
+    end
     -- Some articulated bodies discard impulses below 4% of their mass.
     -- Integrate the missing impulse per endpoint, never across a pause.
     local mass=optional(e,"GetMass")
@@ -192,7 +254,7 @@ function mod.start()
     Script.SetTimer(50,loop)
 end
 
-log("Version 0.1.0 chargee")
+log("Version 0.2.0 chargee")
 if System.AddCCommand then
     for key,help in pairs({status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
