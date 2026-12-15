@@ -6,17 +6,19 @@
 
 | Téléchargement | Comportement attendu |
 | --- | --- |
-| [TEST 0.3.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.3.0-TEST.zip) | Messages à l’écran et une projection volontairement exagérée vers le haut et le côté au début de la chute. |
-| [Standard 0.3.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.3.0.zip) | Même surveillance des PV et même contrôleur, sans projection de test ni messages automatiques. |
+| [TEST 0.3.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.3.0/test/fedhoria_kcd.zip) | Messages à l’écran et une projection volontairement exagérée vers le haut et le côté au début de la chute. |
+| [Standard 0.3.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.3.0/standard/fedhoria_kcd.zip) | Même surveillance des PV et même contrôleur, sans projection de test ni messages automatiques. |
 
 **Réserve TEST à une sauvegarde séparée.** Son fichier `mod.cfg` demande au jeu de désactiver les systèmes de réaction aux impacts. Ces réglages globaux peuvent aussi affecter les réactions du joueur, les animaux et les coups non mortels. La projection peut déplacer les corps. Pour revenir au comportement standard, ferme complètement le jeu et remplace le dossier entier.
 
 ## Installation ou mise à jour
 
-1. Ferme KCD II. Ouvre le dossier du jeu qui contient `Bin` et `Data`. Crée `Mods` s’il manque.
-2. Si tu as déjà le mod, déplace l’ancien dossier `fedhoria_kcd` hors de `Mods`. Extrais **un seul** ZIP dans `Mods`. Laisse le fichier `.pak` intact.
-3. Si `Mods/mod_order.txt` existe, vérifie qu’il contient une ligne `fedhoria_kcd`. Sinon, le chargement est automatique.
-4. Redémarre le jeu et charge une sauvegarde. Aucun autre mod ni modèle de Garry’s Mod n’est requis.
+1. Ferme KCD II et déplace toute installation précédente de Fedhoria hors du dossier `Mods`. Les deux liens ci-dessus donnent un fichier nommé `fedhoria_kcd.zip`. Choisis une seule version.
+2. Dans tes téléchargements, utilise **Extraire tout** vers un dossier vide nommé `fedhoria_kcd`. Ouvre ce dossier pour vérifier qu’il contient directement `mod.manifest`, `mod.cfg` et `Data`.
+3. Déplace ce dossier `fedhoria_kcd` dans le dossier `Mods` de KCD II, à côté de `Bin` et `Data`. Laisse le fichier `.pak` intact. Si `Mods/mod_order.txt` existe déjà, vérifie qu’il contient une ligne `fedhoria_kcd`.
+4. Redémarre le jeu et charge une sauvegarde.
+
+**Si tu as déjà le ZIP nommé `Fedhoria-KCD-0.3.0-TEST.zip`**, il contient déjà un dossier `fedhoria_kcd`. Si le journal dit `mods/Fedhoria-KCD-0.3.0-TEST/mod.manifest not found`, remonte le sous-dossier `fedhoria_kcd` directement dans `Mods` et sors le dossier d’emballage de `Mods`. Les fichiers du mod sont identiques dans les deux formats.
 
 ```text
 KingdomComeDeliverance2/
@@ -80,7 +82,7 @@ python3 build.py
 python3 tests/run.py lua5.1
 ```
 
-Les deux ZIP sont créés dans `dist/`. Les tests rouvrent les deux archives, vérifient le manifeste et exécutent le script extrait du PAK. Ils couvrent notamment l’asservissement du torse, les seuils physiques, les contacts, l’immersion, la détection des PNJ et les rechargements.
+Les deux éditions sont créées dans `dist/`, chacune au format pour extraction directe dans `Mods` et au format pour « Extraire tout » dans `dist/0.3.0/`. Les tests rouvrent les deux archives, vérifient le manifeste et exécutent le script extrait du PAK. Ils couvrent notamment l’asservissement du torse, les seuils physiques, les contacts, l’immersion, la détection des PNJ et les rechargements.
 
 Les identifiants de `src/death_fragments.csv` correspondent aux tables [hit_reaction et actor_anim_action de référence](https://github.com/muyuanjin/kcd2-mod-docs/tree/9cb067543245ec5cf4e27b3d21e32485a35db518/Libs/Tables/action). Pour actualiser cet index après une mise à jour, utilise `python3 death_tables.py /chemin/vers/Libs/Tables/action` sur les deux XML extraits du jeu, puis vérifie la sélection avant de reconstruire le paquet. Le générateur conserve la catégorie de mort et les critères de sélection du jeu. Il remplace les paramètres de lecture des deux tables en gardant leurs identifiants communs.
 

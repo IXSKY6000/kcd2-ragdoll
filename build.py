@@ -20,7 +20,7 @@ def archive(files):
     return stream.getvalue()
 
 
-def build(diagnostic=False):
+def build(diagnostic=False, *, flat=False):
     manifest = (ROOT / "mod.manifest").read_bytes()
     info = ET.fromstring(manifest).find("info")
     name = info.findtext("modid")
@@ -44,18 +44,21 @@ def build(diagnostic=False):
     config = (ROOT / "src/test.cfg").read_bytes() if diagnostic else b"g_hitDeathReactions_disableRagdoll=0\n"
     if diagnostic:
         manifest = manifest.replace(b" - Active Ragdolls", b" - TEST")
-    package = archive({
-        f"{name}/mod.manifest": manifest,
-        f"{name}/Data/{name}.pak": pak,
-        f"{name}/mod.cfg": config,
-    })
-    DIST.mkdir(exist_ok=True)
-    suffix = "-TEST" if diagnostic else ""
-    path = DIST / f"Fedhoria-KCD-{version}{suffix}.zip"
-    path.write_bytes(package)
+    files = {"mod.manifest": manifest, f"Data/{name}.pak": pak, "mod.cfg": config}
+    if flat:
+        # "Extract All" supplies the mod directory using the ZIP basename.
+        edition = "test" if diagnostic else "standard"
+        path = DIST / version / edition / f"{name}.zip"
+    else:
+        suffix = "-TEST" if diagnostic else ""
+        path = DIST / f"Fedhoria-KCD-{version}{suffix}.zip"
+        files = {f"{name}/{key}": data for key, data in files.items()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(archive(files))
     return path
 
 
 if __name__ == "__main__":
-    print(build())
-    print(build(diagnostic=True))
+    for diagnostic in (False, True):
+        print(build(diagnostic))
+        print(build(diagnostic, flat=True))

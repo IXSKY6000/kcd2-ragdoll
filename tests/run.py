@@ -30,6 +30,22 @@ for diagnostic in (False, True):
         assert cfg[1:] == (["g_hitDeathReactions_enable=0", "wh_HitReaction_Enabled=0",
                            "wh_cs_HitReactions=0"] if diagnostic else [])
         raw = outer.read(outer.namelist()[1])
+    # Simulate both installation methods and compare every resulting file.
+    flat = build(diagnostic, flat=True)
+    assert flat.name == "fedhoria_kcd.zip"
+    assert flat.parent.name == ("test" if diagnostic else "standard")
+    with tempfile.TemporaryDirectory() as tmp:
+        mods = Path(tmp, "Mods")
+        folder = mods / flat.stem
+        with zipfile.ZipFile(flat) as direct, zipfile.ZipFile(package) as wrapped:
+            assert direct.testzip() is None
+            direct.extractall(folder)
+            installed = {f.relative_to(mods).as_posix(): f.read_bytes()
+                         for f in mods.rglob("*") if f.is_file()}
+            assert installed == {key: wrapped.read(key) for key in wrapped.namelist()}
+        assert ET.parse(folder / "mod.manifest").findtext("info/modid") == flat.stem
+        assert (folder / "Data" / "fedhoria_kcd.pak").read_bytes() == raw
+        print("Extract All -> Mods/fedhoria_kcd/mod.manifest OK", flush=True)
     with zipfile.ZipFile(io.BytesIO(raw)) as inner:
         assert inner.testzip() is None
         tables = ("hit_reaction", "actor_anim_action")
