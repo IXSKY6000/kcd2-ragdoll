@@ -67,12 +67,3 @@ local function transition(e,s,stage)
     end
     return useSlot()
 end
-
--- One unmistakable upward and sideways movement, only in the TEST package.
--- Give the articulated body a velocity rather than pushing a single limb.
-local function testMotion(e,s)
-    local v=add(mul(s.right,2.4),vec(0,0,5.5))
-    if request(e,"SetVelocity",v) then return "SetVelocity" end
-    if request(e,"AddImpulse",-1,zero,unit(v),240) then return "AddImpulse" end
-    return "indisponible"
-end

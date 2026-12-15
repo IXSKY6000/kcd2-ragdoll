@@ -1,12 +1,14 @@
 -- One polling loop per session. Pending impact callbacks validate their live record.
-local mod = {version=VERSION, diagnostic=DIAGNOSTIC}
+local mod = {version=VERSION, word=CODENAME, diagnostic=DIAGNOSTIC}
 FedhoriaKCD = mod
 local enabled, scale = true, 1
 local live, active, stats
 local generation, nextScan, lastTime = 0,0,nil
 local warned = {}
 local bannerAt, lastNotice
+local label="Fedhoria "..CODENAME.." "..VERSION..(DIAGNOSTIC and " TEST" or " Standard")
 local function notice(message)
+    message=label.." | "..message
     if Game and Game.SendInfoText then
         local ok=pcall(Game.SendInfoText,message,false,nil,3)
         if ok then return end
@@ -14,7 +16,7 @@ local function notice(message)
     if Game and Game.ShowNotification then pcall(Game.ShowNotification,message) end
 end
 local function log(message)
-    System.LogAlways("[FedhoriaKCD] "..message)
+    System.LogAlways("[FedhoriaKCD] "..label.." | "..message)
 end
 local function warn(context,message)
     if warned[context] then return end
@@ -31,7 +33,7 @@ end
 reset()
 
 function mod.status()
-    notice(string.format("Fedhoria %s | PNJ %d | Chutes %d",VERSION,stats.nearby,stats.started))
+    notice(string.format("PNJ %d | Chutes %d",stats.nearby,stats.started))
     log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d os=%d impulsions=%d libres=%d",
         tostring(enabled),scale,stats.scans,stats.nearby,stats.started,
         stats.joints,stats.impulses,stats.air))
@@ -83,14 +85,15 @@ local function observe(e,now,fresh)
     local method=transition(e,s,1)
     s.nextStage=2
     local reason=crossed and "0 PV" or "IsDead"
-    if DIAGNOSTIC and (not lastNotice or now-lastNotice>0.6) then
-        notice("Fedhoria TEST | "..reason.." | "..method)
+    if not lastNotice or now-lastNotice>0.6 then
+        notice(reason.." | "..method)
         lastNotice=now
     end
     log(string.format("Chute #%d, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s, impact=%s",
         stats.started,reason,tostring(old.hp),tostring(hp),tostring(source),
         tostring(before),method,tostring(hit~=nil)))
     s.joints,stats.joints=rig(e)
+    s.number=stats.started
     log(string.format("Squelette : %d os reconnus, %s",stats.joints,s.running and "course" or "ressorts"))
 end
 
@@ -189,47 +192,68 @@ local function advance(id,s,now)
         end
         if s.nextStage==2 then s.nextStage=3 else s.nextStage=nil end
     end
-    if DIAGNOSTIC and not s.probed and age>=0.15 then
-        s.probed=true
-        local motion=testMotion(e,s)
-        local profile=profileOf(e.actor) or "inconnu"
-        log("TEST mouvement="..motion..", profil="..profile)
-    elseif DIAGNOSTIC and s.probed and not s.measured then
+    if not s.measured and age>=0.19 then
         s.measured=true
         local v=vector(optional(e,"GetVelocity"))
         local reading=v and string.format("%.1f m/s",v.z) or "inconnue"
-        log("TEST vitesse verticale mesuree="..reading)
-        if not lastNotice or now-lastNotice>0.15 then
-            notice("Fedhoria TEST | profil "..(profileOf(e.actor) or "inconnu").." | vz "..reading)
+        local profile=profileOf(e.actor) or "inconnu"
+        log("profil="..profile..", vitesse verticale mesuree="..reading)
+        if not lastNotice or now-lastNotice>=0.15 then
+            notice("profil "..profile.." | vz "..reading.." | "..(s.mode or "attente"))
             lastNotice=now
         end
     end
-    if not e.AddImpulse or not s.joints then return age<0.3 end
+    if not s.joints then return age<0.3 end
+    if not e.AddImpulse then warn("impulsions","AddImpulse indisponible") end
     -- Some articulated bodies discard impulses below 4% of their mass.
     -- Integrate the missing impulse per endpoint, never across a pause.
     local mass=optional(e,"GetMass")
+    s.mass=type(mass)=="number" and mass>0 and clamp(mass,35,110) or 80
     local minimum=type(mass)=="number" and clamp(mass,0,110)*0.041 or 0
     local residual={}
-    local function apply(key,point,impulse,channel)
+    local function apply(key,point,impulse,channel,balance)
+        if not e.AddImpulse then return end
+        local gain=balance and 1 or scale
         local pending=s.residual[channel]
         if pending and dot(pending,impulse)>0 then impulse=add(impulse,pending) end
         local n=length(impulse)
-        if n*scale<minimum then
+        if n*gain<minimum then
             residual[channel]=impulse
         elseif n>0.015 and n<100 and vector(point) then
             local joint=s.joints[key]
-            e:AddImpulse(joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*scale)
+            e:AddImpulse(joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*gain)
             stats.impulses=stats.impulses+1
         end
     end
-    local wasAir=s.air
+    local wasAir,previousMode=s.air,s.mode
     local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply)
     if not ok then
         -- Missing pose/collision bindings must not cancel the slot fallback
-        -- or the independent test movement.
+        -- or the independent measurements.
         warn("controle des os",keep)
         s.joints=nil
         return age<0.3
+    end
+    -- Some bodies ignore impulses immediately after changing profile. Use
+    -- the TEST velocity binding once, only for a stalled, upright first step.
+    if not s.assessed and age>=0.15 then
+        s.assessed=true
+        local v=s.motion
+        if keep and age<0.30 and s.mode=="titube" and v and length(flat(v))<0.12
+            and v.z<=0 and v.z> -1 then
+            local step=add(mul(s.travel,0.55),mul(s.right,0.16*s.side))
+            step.z=v.z
+            if request(e,"SetVelocity",step) then log("Premier pas horizontal") end
+        end
+    end
+    if s.probeError then warn("sol",s.probeError) end
+    if s.mode~=previousMode or not keep then
+        local mode=keep and s.mode or "repos"
+        log(string.format("Chute #%d | %s | %.2f s",s.number,mode,age))
+        if mode=="sol" and (not lastNotice or now-lastNotice>0.6) then
+            notice("Sol | mouvement 3 s")
+            lastNotice=now
+        end
     end
     s.residual=residual
     if s.air and not wasAir then stats.air=stats.air+1 end
@@ -245,14 +269,14 @@ local function tick()
     local now=nowSeconds()
     if lastTime and (now<lastTime or now-lastTime>0.5) then reset() end
     lastTime=now
-    if DIAGNOSTIC and not bannerAt then bannerAt=now+0.75 end
+    if not bannerAt then bannerAt=now+0.75 end
     if bannerAt and now>=bannerAt then
         bannerAt=math.huge
-        notice("Fedhoria TEST "..VERSION.." | actif | PNJ : "..stats.nearby)
+        notice("actif | PNJ "..stats.nearby)
         if System.GetCVar then
             for _,name in ipairs({"wh_HitReaction_Enabled","wh_cs_HitReactions","g_hitDeathReactions_enable","g_hitDeathReactions_disableRagdoll"}) do
                 local ok,v=pcall(System.GetCVar,name)
-                log("TEST "..name.."="..(ok and tostring(v) or "inconnu"))
+                log(name.."="..(ok and tostring(v) or "inconnu"))
             end
         end
     end
@@ -291,7 +315,7 @@ function mod.start()
     Script.SetTimer(50,loop)
 end
 
-log("Version "..VERSION..(DIAGNOSTIC and " TEST" or "").." chargee")
+log("Version chargee")
 if System.AddCCommand then
     for key,help in pairs({status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)

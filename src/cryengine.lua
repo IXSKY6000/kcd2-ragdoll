@@ -73,6 +73,7 @@ local function readPose(e,s)
     local head = p.head or vector(optional(e.actor,"GetHeadPos"))
     if head and length(sub(head,root))>3 then head=nil end
     if not p.pelvis and p.Lhip and p.Rhip then p.pelvis=mix(p.Lhip,p.Rhip,0.5) end
+    s.synthetic=not (p.pelvis or p.chest or center)
     p.pelvis = p.pelvis or center or add(root,mul(up,0.92))
     p.head = head or add(p.pelvis,mul(up,0.65))
     p.chest = p.chest or mix(p.pelvis,p.head,0.55)
@@ -81,30 +82,24 @@ end
 
 local function probe(e,point,depth)
     if not (Physics and Physics.RayWorldIntersection) then return nil end
-    local hits = Physics.RayWorldIntersection(point,vec(0,0,-depth),1,ent_all,e.id)
+    local ok,hits = pcall(Physics.RayWorldIntersection,point,vec(0,0,-depth),1,ent_all,e.id)
+    if not ok then return nil,hits end
     if type(hits)~="table" then return nil end
     return hits[1] or false
 end
 
 local function contact(e,s,p,v)
-    local hit = probe(e,p.chest,60*SU)
-    local grounded = hit~=false
-    if hit==nil then grounded=v.z > -2 end
-    local threshold = s.air and 0.6 or 0.5
+    local hit,err = probe(e,p.chest,60*SU)
+    if err then s.probeError=err end
+    if hit==nil then return v.z > -2,false,nil end
     local function floor(h)
-        return h and (not h.normal or h.normal.z>=threshold)
+        return h and (not h.normal or h.normal.z>=0.5)
     end
-    -- Feet and calves touching the floor are normal while stumbling.
-    local touching = (floor(hit) and (hit.dist or 10)<0.20)
-        or floor(probe(e,p.pelvis,0.18)) or floor(probe(e,p.head,0.14))
-    if s.air then
-        for _,key in ipairs({"Lankle","Rankle","Lhand","Rhand"}) do
-            if not touching and p[key] then touching=floor(probe(e,p[key],0.10)) end
-        end
-    end
-    local first = touching and not s.touching
-    s.touching = touching
-    return grounded,first
+    -- Feet, knees and hands alone do not mark the end of a fall.
+    local height=floor(hit) and hit.dist or nil
+    local touching=(height and height<0.20) or floor(probe(e,p.pelvis,0.18))
+        or floor(probe(e,p.head,0.14))
+    return floor(hit) or touching,touching,height
 end
 
 local function boneVelocity(e,s,key,fallback)
@@ -122,7 +117,9 @@ local function simulate(e,s,now,dt,output)
         velocity=mul(sub(p.pelvis,s.previous.pelvis),1/dt)
     end
     velocity=boneVelocity(e,s,"pelvis",velocity)
-    local ground,impact = contact(e,s,p,velocity)
+    s.motion=velocity
+    local ground,impact,height = contact(e,s,p,velocity)
+    if s.synthetic then height=nil end
     local water
     if (s.air or not ground) and CryAction and CryAction.GetWaterInfo then
         water=CryAction.GetWaterInfo(p.pelvis)
@@ -130,7 +127,7 @@ local function simulate(e,s,now,dt,output)
     local frame = {
         now=now, dt=dt, pos=p, spin=spin, velocity=velocity,
         chestVz=boneVelocity(e,s,"chest",velocity).z,
-        ground=ground, contact=impact, wet=type(water)=="number" and water>p.pelvis.z
+        ground=ground, height=height, contact=impact, wet=type(water)=="number" and water>p.pelvis.z
     }
     return Fedh.step(s,frame,output)
 end

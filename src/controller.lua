@@ -38,11 +38,6 @@ function Fedh.correction(axis, goal, spin, weight, fade)
     return mul(cap(sub(wanted,transverse),MAX_DW),fade)
 end
 
-function Fedh.support(vz, distance, age)
-    return -vz * 24.297474 * 0.99 * (1-clamp(distance/(80*SU),0,1))
-        * clamp(1-age,0,1)
-end
-
 local function spring(out, p, a, b, delta, k, dt, limit)
     local force = cap(mul(delta,k*dt),limit)
     out(a,p[a],force,a..'pull')
@@ -95,10 +90,13 @@ local function pose(s,f,out)
     if p.Rhip and p.Lhip then right = unit(sub(p.Rhip,p.Lhip),right) end
     local torso = unit(sub(p.head,p.pelvis),up)
     local forward = unit(cross(torso,right),s.forward)
-    local hipsUp = unit(cross(right,s.forward),up)
     local air = s.air
-    local bend = air and 0.24*math.sin(phase) or 0.34 + 0.08*math.cos(phase)
-    local goal = add(air and torso or hipsUp,mul(forward,bend))
+    local bend = air and 0.24*math.sin(phase) or 0.17 + 0.31*s.buckle
+    local goal = add(air and torso or up,mul(forward,bend))
+    if not air then
+        goal=add(goal,mul(s.right,s.side*(0.14*math.cos(phase)+0.24*s.buckle)))
+        drive(s,f,out,"pelvis","chest",goal,2.1,8)
+    end
     drive(s,f,out,"chest","head",goal,3.12,12)
     if air and p.neck then
         drive(s,f,out,"neck","head",add(torso,mul(forward,0.28)),0.21,2.4)
@@ -107,11 +105,11 @@ local function pose(s,f,out)
         local sign = i == 1 and -1 or 1
         local cycle = sign * math.sin(phase)
         local hip,knee,ankle = side.."hip",side.."knee",side.."ankle"
-        if air or s.running then
-            local base = air and torso or hipsUp
-            local swing = (air and 0.42 or 0.73) * cycle + 0.21
+        if air or s.mode=="titube" then
+            local base = air and torso or up
+            local swing = (air and 0.42 or 0.36) * cycle + 0.20 + 0.38*s.buckle
             local thigh = sub(mul(forward,swing),base)
-            local calf = sub(thigh,mul(forward,0.55 + 0.45*sign*math.cos(phase)))
+            local calf = sub(thigh,mul(forward,0.46 + 0.36*sign*math.cos(phase) + 0.84*s.buckle))
             drive(s,f,out,hip,knee,thigh,1.74,7)
             drive(s,f,out,knee,ankle,calf,0.63,4)
             drive(s,f,out,ankle,side.."toe",add(forward,mul(base,0.15*cycle)),0.13,1.8)
@@ -161,51 +159,126 @@ end
 
 function Fedh.new(now,velocity,facing,hit)
     local front = unit(flat(facing),vec(0,1,0))
-    return {start=now, originTime=now, running=length(flat(velocity)) >= 30*SU,
-        phase=0.9*2*math.pi, forward=front, right=cross(front,up),
-        rest={}, hit=hit, weight=1, fade=1}
+    local speed = length(flat(velocity))
+    return {start=now, originTime=now, running=speed>=30*SU,
+        duration=1.28+0.27*clamp(speed/2,0,1), speed=clamp(speed,0.65,1.12),
+        travel=unit(flat(velocity),front), forward=front, right=cross(front,up),
+        rest={}, hit=hit, weight=1, fade=1, phase=0, buckle=0}
 end
 
--- One controller per newly dead NPC. Dropping its table frees all links.
-function Fedh.step(s,f,out)
-    local t, p = f.now, f.pos
-    local age = t-s.start
-    if age < 0 or t-s.originTime > 12 then return false end
-    if f.contact then s.lastContact=t end
-    local since = s.lastContact and t-s.lastContact or 2
-    s.weight = since < 0.2 and 0 or math.min(since,1)
-    if not s.air and not f.ground and since >= 1 then
-        s.air, s.start, s.phase, s.anchor, s.hit = true,t,0,nil,nil
-        age = 0
+-- Two uneven transfers of weight. Support follows vertical speed and fades
+-- out as the knees fold. Never try to stand a fallen body back up.
+local function stagger(s,f,out,age)
+    local p=f.pos
+    local progress=age/s.duration
+    s.buckle=clamp((progress-0.74)/0.26,0,1)
+    s.phase=math.pi*(2.65*progress+0.12)*s.side
+    local sway=s.side*math.cos(s.phase)
+    local target=add(mul(s.travel,s.speed*(1-0.28*progress)),mul(s.right,0.36*sway))
+    local steering=cap(mul(sub(target,flat(f.velocity)),5),3.0)
+    local vz=0.55*f.chestVz+0.45*f.velocity.z
+    local lift=clamp(9.2-6*vz,0,12.5)
+    local force=mul(add(steering,mul(up,lift)),(s.mass or 80)*f.dt*(1-s.buckle))
+    -- Split long frames into bounded impulses at the same two points.
+    local count=math.max(1,math.ceil(length(force)/28))
+    for i=1,count do
+        local impulse=mul(force,0.5/count)
+        out("chest",p.chest,impulse,"balanceChest"..i,true)
+        out("pelvis",p.pelvis,impulse,"balanceHips"..i,true)
     end
-    if s.air and f.wet and not s.dying then s.water,s.dying=t,t end
-    if age > 1 and dot(f.velocity,f.velocity) < 150*SU*SU and not s.dying then
-        if not s.air then return false end
-        s.dying=t
-    end
-    if s.dying then
-        s.fade = clamp(1-(t-s.dying)/5,0,1)
-        if s.fade <= 0 then return false end
-    end
-    s.origin = s.origin or p.chest
-    local offset = flat(sub(p.chest,s.origin))
-    if s.air then
-        s.rate = clamp(-f.velocity.z/(600*SU),0.5,1.5)
-    else
-        s.rate = clamp(dot(offset,s.forward)/(20*SU),-2,2)
-    end
-    s.phase = s.phase + 2*math.pi*f.dt*s.rate
-    if not s.air and not s.running and age < 2 then
+    if not s.running and s.buckle==0 then
         elastic(s,p,out,"pelvis","chest",f.dt)
         for _,side in ipairs(sides) do elastic(s,p,out,side.."hip",side.."knee",f.dt,side.."ankle") end
     end
     bindHands(s,f,out)
-    if s.weight > 0 and not (s.water and t-s.water >= 0.5) then
-        if not s.air and since >= 1 then
-            local lift = Fedh.support(f.chestVz,length(offset),age)
-            out("chest",p.chest,mul(up,clamp(lift,-14,14)),"support")
+    pose(s,f,out)
+end
+
+local function pulse(t,center,width)
+    local x=clamp(1-math.abs(t-center)/width,0,1)
+    return x*x*(3-2*x)
+end
+
+-- A small turn about the spine, then a smaller recoil. Equal and opposite
+-- impulses about the chest add torque without pushing the body along the floor.
+local function settle(s,f,out,t)
+    if t<0.12 then return end
+    local p=f.pos
+    local axis=unit(sub(p.head,p.pelvis),unit(sub(p.chest,p.pelvis),s.forward))
+    local across=p.Rshoulder and p.Lshoulder and sub(p.Rshoulder,p.Lshoulder)
+    if not across and p.Rhip and p.Lhip then across=sub(p.Rhip,p.Lhip) end
+    local normal=unit(cross(axis,across or s.right),unit(cross(axis,up),s.forward))
+    local right=unit(cross(normal,axis),s.right)
+    local spin=f.spin.chest and dot(f.spin.chest,axis)
+    if not spin and s.lastRight then spin=dot(cross(s.lastRight,right),axis)/f.dt end
+    s.lastRight=right
+    -- The first lobe turns the body, the second brakes it. Cut the drive
+    -- early if contact with a slope is already turning it in that direction.
+    local turn=pulse(t,0.27,0.15)-pulse(t,0.56,0.15)
+        -0.36*pulse(t,1.09,0.17)+0.36*pulse(t,1.43,0.17)
+    local torque=turn*s.side*10-clamp((spin or 0)*3,-5,5)*s.fade
+    local j=mul(normal,clamp(torque*f.dt/0.28,-4.5,4.5))
+    out("chest",add(p.chest,mul(right,0.14)),j,"rollRight")
+    out("chest",sub(p.chest,mul(right,0.14)),mul(j,-1),"rollLeft")
+
+    local effort=pulse(t,0.43,0.27)+0.82*pulse(t,1.23,0.32)+0.80*pulse(t,2.26,0.52)
+    if effort<=0 then return end
+    local side=(s.side>0) == (t<0.9 or t>1.8) and "R" or "L"
+    local hand,knee=side.."hand",side.."knee"
+    if p[hand] then
+        local target=mix(p.pelvis,p.chest,0.65)
+        spring(out,p,hand,"chest",cap(sub(target,p[hand]),0.45),190*effort*s.fade,f.dt,2.4)
+    end
+    if p[knee] then
+        local curl=add(mul(axis,0.32),mul(normal,0.14))
+        spring(out,p,knee,"pelvis",curl,240*effort*s.fade,f.dt,2.6)
+    end
+end
+
+-- The first body contact starts a single clock. Bounces never restart it.
+function Fedh.step(s,f,out)
+    local t,p=f.now,f.pos
+    local age=t-s.start
+    if age<0 or age>=12 then return false end
+    if not s.side then
+        local lateral=s.hit and dot(sub(s.hit,p.chest),s.right) or 0
+        if math.abs(lateral)<0.02 then lateral=dot(s.travel,s.right) end
+        s.side=lateral<0 and -1 or 1
+    end
+    local low=f.height and f.height<0.30 and f.velocity.z > -1.5
+    local collapsed=p.head.z-p.pelvis.z<0.25
+    local falling=not f.ground and not f.contact
+    if f.wet and not s.landed then s.water=s.water or t end
+    if not s.landed and not s.water then
+        -- Missing ray results degrade to posture and vertical speed.
+        local settled=(not f.height or (collapsed and f.height<0.5)) and math.abs(f.velocity.z)<0.85
+            and (collapsed or age>=s.duration+0.60)
+        if f.contact or low or (f.ground and settled) then s.landed=t end
+    end
+    if s.landed or s.water then
+        local elapsed=t-(s.landed or s.water)
+        if elapsed>=3 then return false end
+        s.fade=1-elapsed/3
+        if s.water then
+            s.mode="eau"
+            bindHands(s,f,out)
+        elseif falling or (f.height and f.height>0.52 and not f.contact) then
+            s.mode="chute"
+        else
+            s.mode="sol"
+            settle(s,f,out,elapsed)
         end
+    elseif falling then
+        s.mode,s.air="air",true
+        s.rate=clamp(-f.velocity.z/(600*SU),0.5,1.5)
+        s.phase=s.phase+2*math.pi*f.dt*s.rate
         pose(s,f,out)
+    elseif s.air or s.mode=="chute" or age>=s.duration or collapsed
+        or (f.height and f.height<0.78) or f.velocity.z < -2.6 then
+        s.mode="chute"
+    else
+        s.mode="titube"
+        stagger(s,f,out,age)
     end
     s.previous=p
     return true

@@ -6,6 +6,8 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent
 DIST = ROOT / "dist"
+# Give each release its own permanent, easy-to-read in-game identifier.
+RELEASE_WORDS = {"0.4.0": "TOMATE"}
 
 
 def archive(files):
@@ -24,6 +26,9 @@ def build(diagnostic=False, *, flat=False):
     info = ET.fromstring(manifest).find("info")
     name = info.findtext("modid")
     version = info.findtext("version")
+    if len(set(RELEASE_WORDS.values())) != len(RELEASE_WORDS):
+        raise ValueError("Each release needs a unique word")
+    word = RELEASE_WORDS[version]
     entry = f"Scripts/Mods/{name}.lua"
     source = b"\n".join(
         (ROOT / f"src/{part}.lua").read_bytes()
@@ -32,6 +37,7 @@ def build(diagnostic=False, *, flat=False):
     header = (
         'if FedhoriaKCD and FedhoriaKCD.loaded then return end\n'
         f'local VERSION = "{version}"\n'
+        f'local CODENAME = "{word}"\n'
         f'local DIAGNOSTIC = {str(diagnostic).lower()}\n'
     )
     pak = archive({
