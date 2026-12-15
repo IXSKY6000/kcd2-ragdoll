@@ -76,7 +76,6 @@ local function settle(s,f,out,t,gain)
     -- angular restart once per turn, never interrupting a moving body.
     if phase~=s.rollPhase then
         s.rollPhase,s.turnStart=phase,s.rollAngle
-        s.wake=true
     end
     if phase<=5 and u>=0.33 and u<=0.75 and s.boosted~=phase
         and math.abs(s.rollAngle-s.turnStart)<0.12 and math.abs(spin)<0.55
@@ -130,8 +129,9 @@ function Fedh.step(s,f,out)
         if f.contact or low or (f.ground and settled) then s.landed=t end
     end
     local elapsed=t-(s.landed or s.water or t)
-    if elapsed>=3.2 then return false end
-    local gain=1-smooth((elapsed-2.28)/0.92)
+    if elapsed>=cfg.sol then return false end
+    local progress=elapsed/cfg.sol
+    local gain=1-smooth((progress-0.72)/0.28)
     if s.water then
         s.mode="eau"
         immersion(s,f,out,gain)
@@ -140,8 +140,13 @@ function Fedh.step(s,f,out)
             s.mode="chute"
         else
             s.mode="sol"
-            settle(s,f,out,elapsed,gain)
-            if elapsed>=0.08 then reach(s,f,out,gain) end
+            -- Wake BEFORE applying impulses, including when no roll is requested.
+            if cfg.reveil==1 and f.wake and t>=(s.nextWake or 0) then
+                f.wake()
+                s.nextWake=t+0.095
+            end
+            if cfg.roulis>0 then settle(s,f,out,progress*3.2,gain*cfg.roulis) end
+            if elapsed>=0.08 then reach(s,f,out,1-smooth((progress-0.88)/0.12)) end
         end
     else
         if s.hit or s.hitPart or not falling then reach(s,f,out,1) end

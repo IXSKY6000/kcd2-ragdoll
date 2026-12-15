@@ -520,7 +520,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("POIVRON 0.5.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("KIWI 0.6.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -623,8 +623,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="POIVRON")
-    local label="Fedhoria POIVRON 0.5.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="KIWI")
+    local label="Fedhoria KIWI 0.6.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -730,9 +730,60 @@ check("angular restart only on a stalled prone body, at most once per turn",func
         assert(wakes==0 and restarts==0)
         for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.15 end
         game:wait(3.6)
-        assert(wakes>0 and wakes<=5)
+        assert(wakes>=20 and wakes<=34)
         assert((speed==0 and restarts>=2 and restarts<=4) or (speed==2 and restarts==0))
         assert(table.concat(game.messages," "):match("Bilan.*amplitude=0 deg"))
+    end
+end)
+check("console list, safe edits, export, legacy shortcuts and reset",function()
+    local game=world()
+    local function set(name,value)
+        local text=game.commands.fed_set:gsub("%%%%",function() return string.format("%q,%q",name,value) end)
+        setfenv(assert(loadstring(text)),game)()
+    end
+    game:cmd("params")
+    assert(table.concat(game.messages," "):match("fed_set.*mains=2.*appuis=1"))
+    local original=game:cmd("export")
+    assert(original:match("FED_CONFIG actif=1 force=1 mains=2 prise=1 ventre=0 reveil=1 roulis=1 sol=3.2 appuis=1"))
+    set("mains","1.5")
+    set("sol","9")
+    set("unknown","0")
+    assert(game:cmd("export")==original)
+    set("mains","1")
+    set("prise","1,3")
+    set("sol","4")
+    game:cmd("power")
+    assert(game:cmd("export"):match("force=1.25 mains=1 prise=1.3.*sol=4"))
+    game:cmd("reset")
+    assert(game:cmd("export")==original)
+end)
+check("wakes before arm impulses even without roll, then releases on time",function()
+    for hands=0,2 do
+        local game=world()
+        local e=game:npc(2)
+        local mod=game.FedhoriaKCD
+        mod.set("mains",hands)
+        mod.set("roulis",0)
+        mod.set("sol",1.5)
+        local awake=nil
+        function e:AwakePhysics(n) awake=game.time end
+        local impulse=e.AddImpulse
+        function e:AddImpulse(...)
+            assert(awake and game.time-awake<0.14)
+            impulse(self,...)
+        end
+        game:wait(0.08)
+        e.dead=true
+        for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.15 end
+        game:wait(1.7)
+        local arms={}
+        for _,j in ipairs(e.pushes) do
+            if j.key:match("elbow") then arms[j.key]=true end
+        end
+        assert((arms.Lelbow and 1 or 0)+(arms.Relbow and 1 or 0)==hands)
+        local last=awake
+        game:wait(0.35)
+        assert(last==awake)
     end
 end)
 print(total.." tests passed")

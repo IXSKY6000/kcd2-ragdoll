@@ -104,7 +104,7 @@ function Fedh.new(now,velocity,facing,hit)
     local front=unit(flat(facing),vec(0,1,0))
     local speed=length(flat(velocity))
     return {start=now,originTime=now,running=speed>=30*SU,
-        duration=1.18+0.29*clamp(speed/2,0,1),forward=front,right=cross(front,up),
+        duration=cfg.appuis*(1.18+0.29*clamp(speed/2,0,1)),forward=front,right=cross(front,up),
         travel=speed>0.12 and unit(flat(velocity)) or front,
         hit=hit,phase=0,steps=0,plants={},mass=80}
 end

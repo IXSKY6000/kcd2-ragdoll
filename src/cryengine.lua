@@ -138,6 +138,9 @@ local function simulate(e,s,now,dt,output)
     local frame = {
         now=now, dt=dt, pos=p, spin=spin, velocity=velocity,
         center=center, floorAt=floorAt,
+        wake=function()
+            if e.AwakePhysics and pcall(e.AwakePhysics,e,1) then s.wakes=(s.wakes or 0)+1 end
+        end,
         ground=ground, height=height, contact=impact, wet=type(water)=="number" and water>p.pelvis.z
     }
     return Fedh.step(s,frame,output)

@@ -47,12 +47,17 @@ local function locateHit(s,p)
         end
     end
     s.anchor=anchor or {a="pelvis",b="chest",u=0.6,x=0,y=0.14,z=0}
-    s.reachSide,s.lastError,s.handDistance,s.nearest=nil,nil,nil,nil
+    s.reachSide,s.lastError,s.handDistance,s.nearest=nil,{},nil,nil
+end
+
+local function belly(p,s)
+    local _,_,front=bodyFrame(s,p)
+    return add(mix(p.pelvis,p.chest,0.6),mul(front,0.15))
 end
 
 local function hitTarget(s,p)
     local a=s.anchor
-    if not (p[a.a] and p[a.b]) then return end
+    if cfg.ventre==1 or not a.measured or not (p[a.a] and p[a.b]) then return belly(p,s) end
     local x,y,z=segmentFrame(s,p,a.a,a.b)
     return add(mix(p[a.a],p[a.b],a.u),add(mul(x,a.x),add(mul(y,a.y),mul(z,a.z))))
 end
@@ -73,35 +78,69 @@ local function chooseHand(s,p,target)
     end
 end
 
-local function reach(s,f,out,gain)
+local function pullArm(s,f,out,gain,side,target,primary)
     local p=f.pos
-    local target=hitTarget(s,p)
-    if not target then return end
-    if not s.reachSide then chooseHand(s,p,target) end
-    local side=s.reachSide
-    if not side then return end
     local shoulder,elbow,hand=side.."shoulder",side.."elbow",side.."hand"
     if not p[hand] then return end
     local axis,right,front=bodyFrame(s,p)
-    s.handDistance=length(sub(target,p[hand]))
-    s.nearest=math.min(s.nearest or math.huge,s.handDistance)
+    local sign=side=="L" and -1 or 1
+    local grounded=s.mode=="sol"
+    if not primary then target=add(target,mul(right,sign*0.095)) end
+    local distance=length(sub(target,p[hand]))
+    if primary then
+        s.handDistance=distance
+        s.nearest=math.min(s.nearest or math.huge,distance)
+        if grounded then s.groundNearest=math.min(s.groundNearest or math.huge,distance) end
+    end
+    -- Clear the ground before closing across the chest. Let the lift go
+    -- as the wrist approaches the moving target, then hold until release.
     local aim=target
+    if grounded then
+        local lift=0.19*smooth((distance-0.15)/0.42)
+        aim=add(aim,mul(up,lift))
+    end
+    local strength=gain*cfg.prise
     if p[shoulder] and p[elbow] then
-        local pole=add(mul(right,side=="L" and -0.75 or 0.75),sub(mul(front,0.44),axis))
-        local mid,tip=solveLimb(p[shoulder],p[elbow],p[hand],target,pole)
+        local pole=add(mul(right,sign*0.58),sub(mul(front,0.33),axis))
+        local mid,tip=solveLimb(p[shoulder],p[elbow],p[hand],aim,pole)
         if mid then
             aim=tip
-            drive(s,f,out,shoulder,elbow,sub(mid,p[shoulder]),0.34,5.4,gain)
-            drive(s,f,out,elbow,hand,sub(tip,mid),0.17,4.2,gain)
+            drive(s,f,out,shoulder,elbow,sub(mid,p[shoulder]),0.41,6.6,strength)
+            drive(s,f,out,elbow,hand,sub(tip,mid),0.21,5.3,strength)
+            if grounded and distance>0.16 then
+                -- Act on the upper arm as well as the wrist. Some rigs have
+                -- no independent rigid part for the hand.
+                local fold=mul(cap(mul(sub(mid,p[elbow]),510*f.dt),5.2),strength)
+                pair(out,shoulder,mix(p[shoulder],p[elbow],0.82),"chest",p.chest,fold,"fold"..side)
+            end
         end
     end
     local error=sub(aim,p[hand])
-    local rate=s.lastError and cap(mul(sub(error,s.lastError),1/f.dt),3.5) or zero
-    s.lastError=error
-    local correction=add(mul(error,860),mul(rate,61))
-    local j=mul(cap(mul(correction,f.dt),7.2),gain)
-    local a=s.anchor
-    local reaction=a.u>0.55 and a.b or a.a
-    if reaction==hand then reaction="chest" end
-    pair(out,hand,p[hand],reaction,p[reaction],j,"reach"..side)
+    local last=s.lastError[side]
+    local rate=last and cap(mul(sub(error,last),1/f.dt),4) or zero
+    s.lastError[side]=error
+    local correction=add(mul(error,grounded and 1180 or 860),mul(rate,grounded and 83 or 61))
+    local j=mul(cap(mul(correction,f.dt),grounded and 10 or 7.2),strength)
+    local part,point=hand,p[hand]
+    if grounded and p[elbow] then
+        part,point=elbow,mix(p[elbow],p[hand],0.88)
+    end
+    pair(out,part,point,"chest",p.chest,j,"reach"..side)
+end
+
+local function reach(s,f,out,gain)
+    if cfg.mains==0 then return end
+    local p=f.pos
+    local target=hitTarget(s,p)
+    if not s.reachSide or not p[s.reachSide.."hand"] then chooseHand(s,p,target) end
+    local side=s.reachSide
+    if not side then return end
+    pullArm(s,f,out,gain,side,target,true)
+    if cfg.mains==2 and s.mode=="sol" then
+        local other=side=="L" and "R" or "L"
+        -- Do not try to put a hand on its own arm.
+        if cfg.ventre==1 or (s.anchor.a~=other.."shoulder" and s.anchor.a~=other.."elbow") then
+            pullArm(s,f,out,gain*0.88,other,target,false)
+        end
+    end
 end

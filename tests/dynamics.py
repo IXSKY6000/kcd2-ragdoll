@@ -61,10 +61,19 @@ def model():
           </body>"""
     return mj.MjModel.from_xml_string(xml+"</body></worldbody></mujoco>")
 
-def simulate(speed,sign,package):
+def simulate(speed,sign,package,spread=False):
     m=model()
     d=mj.MjData(m)
     d.qvel[1]=speed
+    if spread:
+        # Start supine with both arms extended sideways. No prior hand drive.
+        half=np.sqrt(.5)
+        d.qpos[2]=.16
+        d.qpos[3:7]=[half,half,0,0]
+        for side,direction in [("L",1),("R",-1)]:
+            j=m.body(side+"shoulder").jntadr[0]
+            a=m.jnt_qposadr[j]
+            d.qpos[a:a+4]=[half,0,direction*half,0]
     mj.mj_forward(m,d)
     lua=LuaRuntime(unpack_returned_tuples=True)
     with zipfile.ZipFile(package) as archive:
@@ -122,7 +131,11 @@ def simulate(speed,sign,package):
     g.report=logs.append
     lua.execute(code)
     g.callback()
-    g.SinglePlayer.Client.OnHit(g.SinglePlayer.Client,lua.table(target=g.npc,pos=vec(.075*sign,.105,1.26)))
+    if not spread:
+        g.SinglePlayer.Client.OnHit(g.SinglePlayer.Client,lua.table(target=g.npc,pos=vec(.075*sign,.105,1.26)))
+    else:
+        g.FedhoriaKCD.set("roulis","0")
+    distances=[]
     swing="Rankle" if sign>0 else "Lankle"
     height,travel,peak=0,0,0
     for i in range(1,151):
@@ -131,11 +144,20 @@ def simulate(speed,sign,package):
         mj.mj_step(m,d)
         d.qfrc_applied[:]=0
         mj.mj_step(m,d,nstep=16)
+        if spread and .6<g.time<2.8:
+            target=d.body("pelvis").xpos*.4+arr(locate("chest"))*.6
+            target+=d.body("chest").xmat.reshape((3,3))[:,1]*.15
+            distances.append([np.linalg.norm(d.body(k+"hand").xpos-target) for k in ("L","R")])
         peak=max(peak,d.body("pelvis").xpos[2])
         if g.time<.44:
             foot=d.body(swing).xpos
             height=max(height,foot[2])
             travel=max(travel,abs(foot[1]))
+    if spread:
+        median=np.median(distances,axis=0)
+        print("Supine, no hit, roll off, median wrist distances (m)",median)
+        assert np.max(median)<.24
+        return
     report="\n".join(logs)
     match=re.search(r"pas vises=(\d+) .*amplitude=(\d+) deg .*distance main min=(\d+) cm",report)
     assert match and "repos" in report,report
@@ -153,6 +175,7 @@ if __name__=="__main__":
     sys.path.insert(0,str(root))
     from build import build
     package=build(True,flat=True)
+    simulate(0,1,package,spread=True)
     for sign in (-1,1):
         for speed in (0,.8,1.7):
             simulate(speed,sign,package)

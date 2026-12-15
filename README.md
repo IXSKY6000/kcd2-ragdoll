@@ -1,11 +1,11 @@
 # Fedhoria KCD · Ragdolls actifs pour Kingdom Come: Deliverance II
 
-**0.5.0 · POIVRON · PC** — Le PNJ passe en ragdoll dès que le mod détecte la perte de ses derniers PV. POIVRON supprime la force qui retenait le torse en l’air dans TOMATE 0.4.0. Le PNJ cherche un appui avec ses pieds, tombe et roule d’un côté à l’autre en essayant de porter une main à la zone touchée. Cette version reste expérimentale et son rendu dans le jeu doit être confirmé.
+**0.6.0 · KIWI · PC** — Le PNJ passe en ragdoll dès que le mod détecte la perte de ses derniers PV. KIWI sollicite les épaules et les avant-bras et demande régulièrement au moteur de réveiller le corps au sol. Le PNJ cherche un appui avec ses pieds, tombe et roule d’un côté à l’autre en essayant de porter les mains à la zone touchée. Cette version reste expérimentale et son rendu dans le jeu doit être confirmé.
 
 ## Télécharger et installer
 
-- [Télécharger POIVRON 0.5.0 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.5.0/test/fedhoria_kcd.zip) pour conserver les réglages de TOMATE TEST. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
-- [Télécharger POIVRON 0.5.0 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.5.0/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
+- [Télécharger KIWI 0.6.0 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.0/test/fedhoria_kcd.zip) pour conserver les réglages de TOMATE TEST. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
+- [Télécharger KIWI 0.6.0 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.0/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
 
 1. Ferme complètement le jeu. Déplace toute ancienne version hors du dossier `Mods`. Installe une seule édition. Les anciens PAK 0.2.0 et 0.3.0 peuvent provoquer une erreur de chargement des tables sur KCD II 1.5.6. Le nouveau PAK contient uniquement du Lua.
 2. Utilise **Extraire tout** sur `fedhoria_kcd.zip` vers un dossier vide nommé `fedhoria_kcd`. Place ce dossier dans `Mods`, à côté des dossiers des autres mods. Garde le PAK intact.
@@ -23,9 +23,27 @@ KingdomComeDeliverance2/
 
 Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant de la liste de chargement si tu l’avais ajouté.
 
+## Réglages en jeu
+
+Dans la console de KCD II, tape `fed_params` pour voir les valeurs, les limites et les commandes. Modifie un réglage avec `fed_set prise 1.3` par exemple. Les réglages restent actifs pendant la session. Teste les changements sur le prochain PNJ.
+
+| Paramètre | Défaut | Plage et effet |
+| --- | --- | --- |
+| `actif` | 1 | 0 suspend le contrôleur, 1 le réactive |
+| `force` | 1 | 0.5 à 1.25 pour toutes les impulsions |
+| `mains` | 2 | 0, 1 ou 2 mains au sol, selon les articulations disponibles |
+| `prise` | 1 | 0.2 à 1.6 pour la force des bras |
+| `ventre` | 0 | 0 vise l’impact ou le ventre par défaut, 1 force le ventre |
+| `reveil` | 1 | 1 demande un réveil environ toutes les 0,1 s au sol, 0 le coupe |
+| `roulis` | 1 | 0 à 1.5, 0 permet de tester les mains seules |
+| `sol` | 3.2 | 1 à 4 secondes au sol |
+| `appuis` | 1 | 0 à 1.3 pour la durée relative des pas, 0 les désactive |
+
+Tape `fed_export` et copie la dernière ligne contenant `FED_CONFIG` dans la console ou dans `kcd.log`. Elle contient tous les réglages de la session et la version. `fed_reset` restaure les valeurs par défaut. Le profil TEST ou Standard dépend du ZIP installé.
+
 ## Vérifier la version et le mouvement
 
-Après le chargement, cherche **Fedhoria POIVRON 0.5.0 TEST** ou **Fedhoria POIVRON 0.5.0 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
+Après le chargement, cherche **Fedhoria KIWI 0.6.0 TEST** ou **Fedhoria KIWI 0.6.0 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
 
 Pour le premier essai, observe un PNJ humain à pied, debout sur terrain plat et déjà présent dans un rayon de 30 m. Les messages indiquent **0 PV** ou **IsDead**, puis le profil physique et la vitesse verticale. Le journal `kcd.log` donne les détails sous `[FedhoriaKCD]`, avec le nombre d’os reconnus, les étapes et leur temps depuis la détection.
 
@@ -43,7 +61,7 @@ Le message **Sol** affiche le nombre de pas visés et la cible de la main. Le co
 - **main ventre** indique que le jeu n’a transmis aucune zone exploitable. Le ventre sert alors de cible par défaut.
 - **main indisponible** signale que le mod n’a pas pu contrôler une main.
 
-La ligne `Bilan` dans `kcd.log` donne l’amplitude mesurée du roulis en degrés et la plus petite distance entre la main et sa cible. Une zone hors de portée, une armure ou un obstacle peuvent empêcher la main de l’atteindre. Les commandes `fed_power` et `fed_toggle` changent l’intensité des corrections et suspendent le contrôleur. La suspension laisse les réglages globaux de `mod.cfg` en place.
+La ligne `Sol #` du journal donne le nombre de demandes de réveil et la plus petite distance entre la main principale et sa cible au sol. Le jeu peut ignorer ces demandes. La ligne `Bilan` dans `kcd.log` donne l’amplitude mesurée du roulis en degrés et la plus petite distance entre la main et sa cible. Une zone hors de portée, une armure ou un obstacle peuvent empêcher la main de l’atteindre. Les commandes `fed_power` et `fed_toggle` changent l’intensité des corrections et suspendent le contrôleur. La suspension laisse les réglages globaux de `mod.cfg` en place.
 
 ## Fonctionnement et limites
 
@@ -58,11 +76,11 @@ python3 build.py
 python3 tests/run.py lua5.1
 ```
 
-Les archives pour « Extraire tout » sont dans `dist/0.5.0/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
+Les archives pour « Extraire tout » sont dans `dist/0.6.0/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
 
 ### Simulation physique facultative
 
-Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8 installés, lance `python3 tests/dynamics.py`. Ce test exécute le Lua du PAK TEST sur un mannequin articulé avec gravité, sol plat et frottements. Il vérifie les appuis, la chute, le roulis et la distance de la main pour deux côtés et trois vitesses initiales. Le mannequin simplifie les articulations et ignore les collisions entre ses propres membres. Les résultats ne prédisent pas les angles exacts dans KCD II. Ces outils servent uniquement aux tests.
+Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8 installés, lance `python3 tests/dynamics.py`. Ce test exécute le Lua du PAK TEST sur un mannequin articulé avec gravité, sol plat et frottements. Il vérifie les appuis, la chute, le roulis et la distance de la main pour deux côtés et trois vitesses initiales. Un essai supplémentaire démarre sur le dos, bras écartés, sans impact connu et sans roulis, et mesure les distances des deux poignets au ventre. Le mannequin simplifie les articulations et ignore les collisions entre ses propres membres. Les résultats ne prédisent pas les angles exacts dans KCD II. Ces outils servent uniquement aux tests.
 
 ## Crédits et références
 

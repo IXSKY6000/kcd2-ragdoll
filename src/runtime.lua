@@ -1,7 +1,6 @@
 -- One polling loop per session. Pending impact callbacks validate their live record.
 local mod = {version=VERSION, word=CODENAME, diagnostic=DIAGNOSTIC}
 FedhoriaKCD = mod
-local enabled, scale = true, 1
 local live, active, stats
 local generation, nextScan, lastTime = 0,0,nil
 local warned = {}
@@ -35,17 +34,55 @@ reset()
 function mod.status()
     notice(string.format("PNJ %d | Chutes %d",stats.nearby,stats.started))
     log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d os=%d impulsions=%d libres=%d",
-        tostring(enabled),scale,stats.scans,stats.nearby,stats.started,
+        tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
         stats.joints,stats.impulses,stats.air))
 end
 function mod.toggle()
-    enabled=not enabled
+    cfg.actif=1-cfg.actif
     reset()
     mod.status()
 end
 function mod.power()
-    if scale==1 then scale=1.25 elseif scale>1 then scale=0.65 else scale=1 end
+    if cfg.force==1 then cfg.force=1.25 elseif cfg.force>1 then cfg.force=0.65 else cfg.force=1 end
     mod.status()
+end
+
+function mod.params()
+    log("fed_set <nom> <valeur> | fed_export | fed_reset")
+    for _,p in ipairs(parameters) do
+        log(string.format("%s=%g [%g..%g] %s",p[1],cfg[p[1]],p[3],p[4],p[5]))
+    end
+end
+
+function mod.export()
+    local line={"FED_CONFIG"}
+    for _,p in ipairs(parameters) do
+        line[#line+1]=p[1].."="..tostring(cfg[p[1]])
+    end
+    log(table.concat(line," "))
+end
+
+function mod.set(name,value,extra)
+    local n=tonumber((tostring(value):gsub(",",".")))
+    for _,p in ipairs(parameters) do
+        if p[1]==name then
+            if extra or not n or n~=n or n<p[3] or n>p[4] or (p[6] and n~=math.floor(n)) then
+                log(string.format("Valeur refusee | %s %g..%g%s",name,p[3],p[4],p[6] and " entier" or ""))
+                return
+            end
+            if name=="actif" and cfg.actif~=n then reset() end
+            cfg[name]=n
+            log(name.."="..tostring(n))
+            return
+        end
+    end
+    log("Utilise fed_params puis fed_set prise 1.3")
+end
+
+function mod.reset()
+    if cfg.actif==0 then reset() end
+    defaults()
+    mod.export()
 end
 
 local function nowSeconds()
@@ -130,7 +167,7 @@ local function scheduleImpact(hit)
     local token=generation
     Script.SetTimer(1,function()
         entry.queued=nil
-        if not enabled or token~=generation then return end
+        if cfg.actif==0 or token~=generation then return end
         local targetNow=System.GetEntity(entry.id)
         if targetNow and live[entry.id]==entry and not active[entry.id] then
             local ok,err=pcall(observe,targetNow,nowSeconds(),nil)
@@ -238,11 +275,11 @@ local function advance(id,s,now)
         local pending=s.residual[channel]
         if pending and dot(pending,impulse)>0 then impulse=add(impulse,pending) end
         local n=length(impulse)
-        if n*scale<minimum then
+        if n*cfg.force<minimum then
             residual[channel]=impulse
         elseif n>0.015 and n<100 and vector(point) then
             local joint=s.joints[key]
-            e:AddImpulse(joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*scale)
+            e:AddImpulse(joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*cfg.force)
             stats.impulses=stats.impulses+1
         end
     end
@@ -255,12 +292,8 @@ local function advance(id,s,now)
         s.joints=nil
         return age<0.3
     end
-    if s.wake then
-        request(e,"AwakePhysics",1)
-        s.wake=nil
-    end
     if s.restartSpin then
-        if request(e,"SetVelocityEx",s.motion,mul(s.restartSpin,scale)) then
+        if request(e,"SetVelocityEx",s.motion,mul(s.restartSpin,cfg.force)) then
             log("Relance du roulis #"..s.number)
         end
         s.restartSpin=nil
@@ -280,6 +313,9 @@ local function advance(id,s,now)
         local hand=s.nearest and string.format("%.0f cm",s.nearest*100) or "inconnue"
         log(string.format("Bilan #%d | pas vises=%d | amplitude=%s | distance main min=%s",
             s.number,s.steps,roll,hand))
+        log(string.format("Sol #%d | reveils demandes=%d | meilleure distance au sol=%s | profil=%s",
+            s.number,s.wakes or 0,s.groundNearest and string.format("%.0f cm",s.groundNearest*100)
+            or "inconnue",profileOf(e.actor) or "inconnu"))
     end
     if s.probeError then warn("sol",s.probeError) end
     if s.mode~=previousMode or not keep then
@@ -287,7 +323,7 @@ local function advance(id,s,now)
         log(string.format("Chute #%d | %s | %.2f s",s.number,mode,age))
         if mode=="sol" and not s.groundNotice then
             s.groundNotice=true
-            local hand=s.reachSide and (s.anchor.approx and "os" or s.anchor.measured and "impact" or "ventre") or "indisponible"
+            local hand=cfg.mains==0 and "off" or s.reachSide and (cfg.ventre==1 and "ventre" or s.anchor.approx and "os" or s.anchor.measured and "impact" or "ventre") or "indisponible"
             notice("Sol | pas vises "..s.steps.." | main "..hand)
             lastNotice=now
         end
@@ -299,7 +335,7 @@ end
 
 local function tick()
     local hero=player or g_localActor
-    if not enabled or not hero then
+    if cfg.actif==0 or not hero then
         live,active={},{}
         return 400
     end
@@ -354,7 +390,9 @@ end
 
 log("Version chargee")
 if System.AddCCommand then
-    for key,help in pairs({status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
+    pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set prise 1.3")
+    for key,help in pairs({params="Afficher tous les reglages",export="Exporter dans kcd.log",
+        reset="Restaurer les reglages par defaut",status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
     end
 end
