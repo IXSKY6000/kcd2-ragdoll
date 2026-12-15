@@ -1,11 +1,11 @@
 # Fedhoria KCD · Ragdolls actifs pour Kingdom Come: Deliverance II
 
-**0.6.2 · ANANAS · PC** — Le PNJ passe en ragdoll dès que le mod détecte la perte de ses derniers PV. ANANAS recherche à nouveau les mains après la bascule physique et au contact du sol. Si le jeu expose seulement les avant-bras, le mod essaie de les replier vers le corps. Le PNJ cherche un appui avec ses pieds, tombe et roule d’un côté à l’autre en essayant de porter les mains à la zone touchée. Cette version reste expérimentale et son rendu dans le jeu doit être confirmé.
+**0.7.0 · CERISE · PC** — Le PNJ passe en ragdoll dès la détection de la perte de ses derniers PV. Les appuis et les bras entrent progressivement en mouvement. Une corde virtuelle relie chaque avant-bras à la zone touchée ou au ventre. Les deux extrémités suivent le corps, y compris pendant le roulis. Le rendu dans le jeu reste à confirmer.
 
 ## Télécharger et installer
 
-- [Télécharger ANANAS 0.6.2 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.2/test/fedhoria_kcd.zip) pour conserver les réglages de MANGUE TEST. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
-- [Télécharger ANANAS 0.6.2 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.6.2/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
+- [Télécharger CERISE 0.7.0 TEST](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.7.0/test/fedhoria_kcd.zip) pour conserver les réglages d’ANANAS TEST. Ces réglages demandent au jeu de désactiver les réactions aux impacts **globalement**. Cela peut aussi modifier les réactions du joueur, des animaux et des PNJ aux coups non mortels. Utilise une sauvegarde séparée.
+- [Télécharger CERISE 0.7.0 Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/0.7.0/standard/fedhoria_kcd.zip) pour garder les réactions aux impacts du jeu. Certaines animations de mort peuvent alors prendre le dessus. Les deux éditions ont le même contrôleur physique et les mêmes diagnostics.
 
 1. Ferme complètement le jeu. Déplace toute ancienne version hors du dossier `Mods`. Installe une seule édition. Les anciens PAK 0.2.0 et 0.3.0 peuvent provoquer une erreur de chargement des tables sur KCD II 1.5.6. Le nouveau PAK contient uniquement du Lua.
 2. Utilise **Extraire tout** sur `fedhoria_kcd.zip` vers un dossier vide nommé `fedhoria_kcd`. Place ce dossier dans `Mods`, à côté des dossiers des autres mods. Garde le PAK intact.
@@ -32,7 +32,7 @@ Dans la console de KCD II, tape `fed_params` pour voir les valeurs, les limites 
 | `actif` | 1 | 0 suspend le contrôleur, 1 le réactive |
 | `force` | 1 | 0.5 à 1.25 pour toutes les impulsions |
 | `mains` | 2 | 0, 1 ou 2 mains au sol, selon les articulations disponibles |
-| `guide` | 1 | 1 active le guidage au sol, 0 revient aux impulsions seules |
+| `guide` | 1 | 1 active la corde, 0 garde seulement la flexion des bras |
 | `prise` | 1 | 0.2 à 1.6 pour la force des bras |
 | `ventre` | 0 | 0 vise l’impact ou le ventre par défaut, 1 force le ventre |
 | `reveil` | 1 | 1 demande un réveil environ toutes les 0,1 s au sol, 0 le coupe |
@@ -44,13 +44,15 @@ Tape `fed_export` et copie la dernière ligne contenant `FED_CONFIG` dans la con
 
 ## Tester les mains
 
-Pour isoler le mouvement, tape `fed_set ventre 1`, puis `fed_set roulis 0`. Observe la chute sur un terrain plat. Le message **guidage demande 2** signifie que le script a demandé deux contraintes au moteur. Les cibles suivent la pose et le mod limite la traction. Si la fonction manque ou que le moteur refuse la demande, le mod conserve les impulsions. Le guidage cesse à la fin de la phase au sol ou dès que tu tapes `fed_set guide 0`.
+Après la mise à jour, observe un nouveau PNJ pour tester CERISE. Sur terrain plat, tape `fed_set ventre 1` puis `fed_set roulis 0` pour isoler les bras. Le message **Mains | cordes 2** indique que le mod a pu calculer les deux liaisons. Une seule peut suffire si un bras est touché. Si la position du torse ne peut pas être établie, le mod suspend la traction pour éviter une cible en l’air.
+
+La corde est invisible. Elle agit comme un élastique qui se détend près du corps. Le mod applique deux impulsions opposées sur la même ligne entre l’avant-bras et la cible. Il ne crée aucune attache au décor. Quand le corps touche le sol, le second bras intervient avec un léger décalage. À la fin du mouvement, les bras restent soumis à la gravité et aux contacts du jeu.
 
 Le pourcentage **Main au sol** indique la part des mesures où le poignet principal se trouve à 12 cm ou moins du point visé. Ce seuil mesure une proximité et ne garantit pas un contact de la paume avec les vêtements. Compare avec `fed_set guide 0` sur une autre chute. `fed_reset` réactive les réglages par défaut.
 
 ## Vérifier la version et le mouvement
 
-Après le chargement, cherche **Fedhoria ANANAS 0.6.2 TEST** ou **Fedhoria ANANAS 0.6.2 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
+Après le chargement, cherche **Fedhoria CERISE 0.7.0 TEST** ou **Fedhoria CERISE 0.7.0 Standard** à l’écran. La commande `fed_status` rappelle le mot de version et le nombre de PNJ suivis. Chaque version reçoit un nouveau mot. Le suffixe identifie l’édition.
 
 Pour le premier essai, observe un PNJ humain à pied, debout sur terrain plat et déjà présent dans un rayon de 30 m. Les messages indiquent **0 PV** ou **IsDead**, puis le profil physique et la vitesse verticale. Le journal `kcd.log` donne les détails sous `[FedhoriaKCD]`, avec le nombre d’os reconnus, les étapes et leur temps depuis la détection.
 
@@ -65,7 +67,7 @@ Le message **Sol** affiche le nombre de pas visés et la cible de la main. Le co
 
 - **main impact** indique que le mod a pu rattacher le point reçu à un segment du corps. La cible tourne avec le segment. Si un bras est touché, le mod privilégie la main opposée.
 - **main os** indique que seule la position d’un os permet d’estimer la zone touchée.
-- **main ventre** indique que le jeu n’a transmis aucune zone exploitable. Le ventre sert alors de cible par défaut.
+- **main ventre** indique la cible par défaut ou le choix de viser le ventre. Le mod utilise aussi le ventre si le point d’impact dépasse la portée du bras.
 - **main repere doigt** indique que le mod se sert de la base d’un doigt pour situer la main.
 - **main relais avant-bras** indique que le mod replie l’avant-bras faute de position du poignet. Ces deux solutions de secours ne comptent pas comme un contact mesuré.
 - **main indisponible** indique que le jeu n’a fourni ni position de main utilisable ni position d’avant-bras à cet instant.
@@ -87,11 +89,11 @@ python3 build.py
 python3 tests/run.py lua5.1
 ```
 
-Les archives pour « Extraire tout » sont dans `dist/0.6.2/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
+Les archives pour « Extraire tout » sont dans `dist/0.7.0/`. Les archives avec le dossier du mod inclus se trouvent directement dans `dist/`. Les tests rouvrent les ZIP et les PAK et exécutent leur Lua avec des fonctions du jeu simulées. Pour une nouvelle version, ajoute un mot inédit dans `RELEASE_WORDS` de `build.py`, mets à jour `mod.manifest` et les vérifications de version.
 
 ### Simulation physique facultative
 
-Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8 installés, lance `python3 tests/dynamics.py`. Ce test exécute le Lua du PAK TEST sur un mannequin articulé avec gravité, sol plat et frottements. Il vérifie les appuis, la chute, le roulis et la distance de la main pour deux côtés et trois vitesses initiales. Deux essais sur le dos, bras écartés, mesurent la distance des poignets au ventre avec les impulsions seules puis avec le guidage seul. Le test approxime les contraintes du moteur par des ressorts amortis à force limitée. Le mannequin simplifie les articulations et ignore les collisions entre ses propres membres. Les résultats ne prédisent pas les angles exacts dans KCD II. Ces outils servent uniquement aux tests.
+Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8 installés, lance `python3 tests/dynamics.py`. Ce test exécute le Lua du PAK TEST sur un mannequin articulé avec gravité, sol plat et frottements. Il vérifie les appuis, la chute, le roulis et la distance de la main pour deux côtés et trois vitesses initiales. Il mesure aussi les variations de vitesse angulaire au cours de la première seconde et vérifie que le mod ne fixe aucun point au décor. Deux essais sur le dos, bras écartés, comparent les distances des poignets au ventre avec et sans cordes. Le mannequin simplifie les articulations et ignore les collisions entre ses propres membres. Les résultats ne prédisent pas les angles exacts dans KCD II. Ces outils servent uniquement aux tests.
 
 ## Crédits et références
 

@@ -51,8 +51,8 @@ local function drive(s,f,out,a,b,goal,inertia,limit,gain)
     if not spin and prev and prev[a] and prev[b] then
         spin = mul(cross(unit(sub(prev[b],prev[a])),axis),1/f.dt)
     end
-    local dw = Fedh.correction(axis,goal,spin or zero,1,gain or 1)
-    local impulse = cap(mul(cross(dw,axis),inertia/(0.70*size)),limit)
+    local dw = Fedh.correction(axis,goal,spin or zero,1,1)
+    local impulse = mul(cap(mul(cross(dw,axis),inertia/(0.70*size)),limit),gain or 1)
     out(a,mix(p[a],p[b],0.85),impulse,a.."tip")
     out(a,mix(p[a],p[b],0.15),mul(impulse,-1),a.."base")
 end

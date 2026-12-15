@@ -36,11 +36,7 @@ local function describeArm(s,side)
     end
     return "absent"
 end
-local function clearGrips()
-    for _,s in pairs(active or {}) do releaseGrips(s) end
-end
 local function reset()
-    clearGrips()
     live,active={},{}
     stats={scans=0,nearby=0,started=0,impulses=0,air=0,joints=0}
     nextScan,lastTime=0,nil
@@ -89,7 +85,6 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
-            if name=="mains" or name=="guide" then clearGrips() end
             cfg[name]=n
             log(name.."="..tostring(n))
             return
@@ -292,7 +287,11 @@ local function advance(id,s,now)
     local function apply(key,point,impulse,channel)
         if not e.AddImpulse then return end
         local pending=s.residual[channel]
-        if pending and dot(pending,impulse)>0 then impulse=add(impulse,pending) end
+        if pending and dot(pending,impulse)>0 then
+            -- Only carry the part still aligned with the current pull.
+            local direction=unit(impulse)
+            impulse=add(impulse,mul(direction,dot(pending,direction)))
+        end
         local n=length(impulse)
         if n*cfg.force<minimum then
             residual[channel]=impulse
@@ -302,15 +301,8 @@ local function advance(id,s,now)
             stats.impulses=stats.impulses+1
         end
     end
-    s.gripTick={}
     local wasAir,previousMode=s.air,s.mode
-    local function guide(side,wrist,aim,gain,elbowOnly)
-        return guideArm(e,s,side,wrist,aim,gain,elbowOnly)
-    end
-    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply,guide)
-    for _,side in ipairs(sides) do
-        if not ok or not keep or not s.gripTick[side] then releaseGrip(s,side,e) end
-    end
+    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply)
     if not ok then
         -- Missing pose/collision bindings must not cancel the slot fallback
         -- or the independent measurements.
@@ -329,9 +321,11 @@ local function advance(id,s,now)
     end
     if s.mode=="sol" and not s.gripReport and s.landed and now-s.landed>=0.25 then
         s.gripReport=true
-        local n=(s.gripTick.L and 1 or 0)+(s.gripTick.R and 1 or 0)
-        local result=n>0 and ("guidage demande "..n) or (s.guideRefused and "guidage refuse" or "sans guide")
-        if cfg.mains>0 and s.reachSide and n==0 then result=result.." | impulsions" end
+        local n=(s.cords.L and 1 or 0)+(s.cords.R and 1 or 0)
+        local result="cordes "..n
+        if not e.AddImpulse then result="impulsions indisponibles"
+        elseif cfg.guide==0 then result="cordes off"
+        elseif s.trunkKnown==false then result="torse indisponible" end
         log("Mains #"..s.number.." | "..result)
         notice("Mains | "..result)
     end
@@ -388,7 +382,6 @@ end
 local function tick()
     local hero=player or g_localActor
     if cfg.actif==0 or not hero then
-        clearGrips()
         live,active={},{}
         return 400
     end
@@ -415,7 +408,7 @@ local function tick()
     for id,s in pairs(active) do
         local ok,keep=pcall(advance,id,s,now)
         if not ok then warn("simulation",keep) end
-        if not ok or not keep then releaseGrips(s) active[id]=nil end
+        if not ok or not keep then active[id]=nil end
     end
     if next(live) then return 16 end
     if next(active) then return 33 end
@@ -432,7 +425,6 @@ function mod.start()
         if session~=generation or FedhoriaKCD~=mod then return end
         local ok,delay=pcall(tick)
         if not ok then
-            clearGrips()
             warn("boucle",delay)
             live,active={},{}
             delay=1000

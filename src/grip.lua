@@ -1,63 +1,23 @@
--- Use an explicitly numbered, breakable point constraint on the forearm.
--- Never use a default part (root), an unbounded pull, or a permanent pivot.
-local function releaseGrip(s,side,e)
-    local id=s.grips and s.grips[side]
-    if not id then return end
-    if not e then
-        local ok,entity=pcall(System.GetEntity,s.id)
-        if ok then e=entity end
+-- A massless, elastic cord. Both ends are recomputed from the current
+-- skeleton. No constraint, entity or world-space attachment lives in the game.
+local function cord(s,f,out,side,arm,point,anchor,target,slack,gain)
+    if cfg.guide==0 or arm==anchor then return end
+    local delta=sub(target,point)
+    local d=length(delta)
+    if d>1.65 then return end
+    local last=s.previousCords[side]
+    local rate=0
+    if last and last.arm==arm and last.anchor==anchor then
+        -- Differentiate separation, so translating and rolling together
+        -- adds no damping force. Ignore gaps and changes of target.
+        local dt=f.now-last.time
+        if dt>0 and dt<=0.10 then rate=clamp((d-last.length)/dt,-3,3) end
     end
-    if e and e.id==s.id then
-        request(e,"SetPhysicParams",PHYSICPARAM_REMOVE_CONSTRAINT,{id=id})
-    end
-    s.grips[side]=nil
-    s.gripKeys[side]=nil
-end
-
-local function releaseGrips(s,e)
-    if s.grips then
-        for _,side in ipairs(sides) do releaseGrip(s,side,e) end
-    end
-end
-
-local function guideArm(e,s,side,wrist,aim,gain,elbowOnly)
-    if cfg.guide==0 or gain<0.08 or not (e.SetPhysicParams and PHYSICPARAM_CONSTRAINT
-        and PHYSICPARAM_REMOVE_CONSTRAINT) or length(s.motion)>2.0 then return false end
-    local joint=s.joints[side.."elbow"]
-    if not elbowOnly and (not joint or not joint.id or s.unread[side.."elbow"]) then
-        joint=s.joints[side.."hand"]
-    end
-    if not joint or not joint.id or joint.proxy or joint.id<=0 or not vector(aim) or not vector(wrist) then return false end
-    s.grips=s.grips or {}
-    s.gripKeys=s.gripKeys or {}
-    local key=joint.id..(elbowOnly and "elbow" or "wrist")
-    if s.grips[side] and s.gripKeys[side]~=key then releaseGrip(s,side,e) end
-    local id=s.grips[side]
-    local power=clamp(cfg.prise*cfg.force*gain,0.1,1.6)
-    if not id then
-        -- Start at the current wrist. A distant initial pivot would attach
-        -- the wrong point on the moving bone. Each NPC owns its own IDs.
-        id=side=="L" and 46101 or 46102
-        local params={id=id,entity_part_id_1=joint.id,pivot=wrist,
-            max_pull_force=240*power,hardness_lin=14,damping=1}
-        local ok,result=pcall(e.SetPhysicParams,e,PHYSICPARAM_CONSTRAINT,params)
-        if not ok or result==false or result==0 then
-            s.guideRefused=true
-            return false
-        end
-        s.grips[side]=id
-        s.gripKeys[side]=key
-    end
-    -- Only move the world endpoint. Limit the instantaneous error so a
-    -- rolling torso cannot yank the entire body across the ground.
-    local nextPoint=add(wrist,cap(sub(aim,wrist),0.145))
-    local ok=request(e,"SetPhysicParams",PHYSICPARAM_CONSTRAINT,
-        {id=id,action=1,pivot1=nextPoint,max_pull_force=240*power})
-    if not ok then
-        releaseGrip(s,side,e)
-        s.guideRefused=true
-        return false
-    end
-    s.gripTick[side]=true
-    return true
+    s.cords[side]={length=d,time=f.now,arm=arm,anchor=anchor}
+    if d<=slack then return end
+    local tension=clamp(920*(d-slack)+58*rate,0,180)
+    local impulse=math.min(tension*f.dt*gain*cfg.prise,6.2)
+    if impulse<=0 then return end
+    -- Equal, opposite and collinear. No external force or net torque.
+    pair(out,arm,point,anchor,target,mul(delta,impulse/d),"cord"..side)
 end

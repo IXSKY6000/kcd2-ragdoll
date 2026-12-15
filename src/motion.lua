@@ -57,6 +57,7 @@ local function settle(s,f,out,t,gain)
         s.rollMax=math.max(s.rollMax or s.rollAngle,s.rollAngle)
     end
     if t<0.08 then return end
+    gain=gain*smooth((t-0.08)/0.18)
     local goal,speed,phase,u=rollGoal(t)
     local spin=rate or change/f.dt
     local error=goal*s.side-s.rollAngle
@@ -111,6 +112,7 @@ function Fedh.step(s,f,out)
     local t,p=f.now,f.pos
     local age=t-s.start
     if age<0 or age>=12 then return false end
+    s.previousCords,s.cords=s.cords or {},{}
     if not s.anchor then locateHit(s,p) end
     if not s.reachSide or not p[s.reachSide.."hand"] then
         chooseHand(s,p,hitTarget(s,p))
@@ -148,10 +150,13 @@ function Fedh.step(s,f,out)
                 s.nextWake=t+0.095
             end
             if cfg.roulis>0 then settle(s,f,out,progress*3.2,gain*cfg.roulis) end
-            if elapsed>=0.08 then reach(s,f,out,1-smooth((progress-0.88)/0.12)) end
+            reach(s,f,out,smooth((elapsed-0.08)/0.18)*(1-smooth((progress-0.76)/0.24)))
         end
     else
-        if s.hit or s.hitPart or not falling then reach(s,f,out,1) end
+        -- Wait for the physics profile to settle, then gently draw in one arm.
+        if not falling and age<2.2 then
+            reach(s,f,out,0.55*smooth((age-0.12)/0.28))
+        end
         if falling then
             s.mode,s.air="air",true
             freeFall(s,f,out)

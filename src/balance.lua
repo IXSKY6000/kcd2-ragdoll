@@ -63,9 +63,9 @@ local function steerLeg(s,f,out,foot,target,swing,gain,forward,right)
         -- Push through the grounded leg only. The equal reaction is applied
         -- on the thigh, along the leg. Remove it as soon as the foot lifts.
         local leg=unit(sub(p[ankle],p[hip]))
-        local load=clamp(0.45-0.14*f.velocity.z,0.22,0.75)
+        local load=clamp(0.34-0.11*f.velocity.z,0.22,0.75)
         if leg.z< -0.60 and p[hip].z-p[ankle].z>0.36 then
-            j=add(j,mul(leg,math.min(11,s.mass*9.81*load*f.dt)*gain))
+            j=add(j,mul(leg,math.min(8.5,s.mass*9.81*load*f.dt)*gain))
         end
     end
     pair(out,ankle,p[ankle],hip,p[hip],cap(j,13),side.."plant")
@@ -76,7 +76,7 @@ local function stagger(s,f,out,age)
     local axis,across=bodyFrame(s,p)
     local right=unit(flat(across),s.right)
     local forward=cross(up,right)
-    local fade=1-smooth((age/s.duration-0.69)/0.31)
+    local fade=smooth((age-0.035)/0.19)*(1-smooth((age/s.duration-0.69)/0.31))
     local feet={}
     for _,side in ipairs(sides) do
         local pos=p[side.."ankle"]
@@ -125,8 +125,8 @@ local function stagger(s,f,out,age)
     for i,side in ipairs(sides) do
         if side~=s.reachSide then
             local arm=add(mul(right,i==1 and -0.72 or 0.72),sub(mul(forward,0.48),mul(axis,0.31)))
-            drive(s,f,out,side.."shoulder",side.."elbow",arm,0.28,4,fade)
-            drive(s,f,out,side.."elbow",side.."hand",add(arm,mul(forward,0.45)),0.14,3,fade)
+            drive(s,f,out,side.."shoulder",side.."elbow",arm,0.16,2.8,fade)
+            drive(s,f,out,side.."elbow",side.."hand",add(arm,mul(forward,0.45)),0.085,1.9,fade)
         end
     end
 end

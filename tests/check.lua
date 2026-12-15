@@ -129,7 +129,7 @@ local function world()
 end
 local w=world()
 w.FedhoriaKCD=nil
-local Fedh=setfenv(assert(loadstring(source.."\nreturn Fedh")),w)()
+local Fedh,cord=setfenv(assert(loadstring(source.."\nreturn Fedh,cord")),w)()
 check("planted leg loads the floor, swing clears it, no body lift or velocity override",function()
     for _,dt in ipairs({1/30,0.048,0.075}) do
         for _,mass in ipairs({54,80,105}) do
@@ -217,7 +217,7 @@ check("hand tracks the same surface point after translation, fall and rotation",
     f.pos.Rhand.x=f.pos.Rhand.x+0.12
     f.now=0.72
     local pulling=false
-    Fedh.step(s,f,function(k,p,j,c) if c=="reachR+" and j.x<0 then pulling=true end end)
+    Fedh.step(s,f,function(k,p,j,c) if c=="cordR+" and j.x<0 then pulling=true end end)
     near(s.handDistance,0.12)
     assert(pulling)
 end)
@@ -253,7 +253,7 @@ end)
 check("closed loop reduces a torso angle error without net translation",function()
     local s=Fedh.new(0,z,front)
     local angle,omega=-0.25,0
-    for i=1,18 do
+    for i=1,24 do
         local f=frame(i/30,true)
         f.chestVz=0
         f.pos.head=v(0,0.35*math.sin(angle),1.30+0.35*math.cos(angle))
@@ -306,7 +306,7 @@ check("boot, hit forwarding, tracking, commands and rest",function()
     game:wait(0.5)
     local types={}
     for _,hit in ipairs(e.pushes) do types[hit.key]=true end
-    assert(types.chest and (types.Lhand or types.Rhand) and types.Lankle and types.Rankle)
+    assert(types.chest and (types.Lelbow or types.Relbow) and types.Lankle and types.Rankle)
     local status=game:cmd("status")
     assert(status:match("chutes=1 os=18"),status)
     game:wait(1.15)
@@ -520,7 +520,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("ANANAS 0.6.2",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("CERISE 0.7.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -623,8 +623,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="ANANAS")
-    local label="Fedhoria ANANAS 0.6.2 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="CERISE")
+    local label="Fedhoria CERISE 0.7.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -786,52 +786,107 @@ check("wakes before arm impulses even without roll, then releases on time",funct
         assert(last==awake)
     end
 end)
-check("ground guides move the wrist pivots and release on all exit paths",function()
-    for _,exit in ipairs({"time","toggle","guide","reload","revive","air","error","refuse"}) do
+check("cord only pulls when taut, with balanced forces on a moving body",function()
+    local s={previousCords={},cords={}}
+    local f=frame(0,true)
+    local function sample(x,d)
+        local a,b=v(x+d,0.12,0.16),v(x,0.12,0.16)
+        local pushes={}
+        f.now=f.now+f.dt
+        s.previousCords,s.cords=s.cords,{}
+        cord(s,f,function(k,p,j,c) pushes[#pushes+1]={k=k,p=p,j=j} end,
+            "R","Relbow",a,"chest",b,0.05,1)
+        if #pushes==0 then return 0 end
+        local first,last=pushes[1],pushes[2]
+        assert(#pushes==2 and first.p==a and last.p==b)
+        assert(first.k=="Relbow" and last.k=="chest")
+        assert(first.j.x<0 and first.j.x>=-6.2)
+        near(first.j.x+last.j.x,0)
+        near(first.j.y,0)
+        near(first.j.z,0)
+        return -first.j.x
+    end
+    near(sample(0,0.04),0)
+    local moving=sample(0,0.14)
+    local steady=sample(0,0.14)
+    assert(moving>steady and steady>0)
+    near(sample(1.7,0.14),steady)
+    assert(sample(1.7,0.09)<steady)
+    near(sample(1.7,0.01),0)
+    near(sample(1.7,2.1),0)
+end)
+check("arm hit pulls the other forearm towards the moving impact, without vertical offset",function()
+    local s=Fedh.new(0,z,front,v(-0.30,0,1.20))
+    local f=frame(0,true)
+    f.contact=true
+    Fedh.step(s,f,ignore)
+    f.now=0.36
+    for _,p in pairs(f.pos) do p.y,p.z=2-p.z,0.17+p.y end
+    -- Bring the hit elbow across the body and within reach of the opposite arm.
+    f.pos.Lelbow.x=-0.08
+    local pivot
+    Fedh.step(s,f,function(k,p,j,c)
+        if c=="cordR-" then
+            assert(k=="Lshoulder" or k=="Lelbow")
+            pivot=p
+        end
+        assert(c~="cordL+")
+    end)
+    assert(pivot)
+    near(pivot.x,f.pos.Lelbow.x)
+    near(pivot.y,f.pos.Lelbow.y)
+    near(pivot.z,f.pos.Lelbow.z)
+end)
+check("a missing torso never supplies a floating anchor",function()
+    local s=Fedh.new(0,z,front)
+    local f=frame(0,true)
+    f.contact,s.trunkKnown=true,false
+    Fedh.step(s,f,ignore)
+    f.now=0.45
+    Fedh.step(s,f,ignore)
+    assert(not next(s.cords) and not s.handSamples)
+end)
+check("no world constraints or residual forces on exits and interruptions",function()
+    for _,exit in ipairs({"time","toggle","mains","reload","revive","air","error","guide"}) do
         local game=world()
         local e=game:npc(2)
+        game.FedhoriaKCD.set("roulis",0)
         game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
-        local held,created,updates,removed={},0,0,0
-        function e:SetPhysicParams(kind,t)
-            if kind==11 then
-                assert(held[t.id])
-                held[t.id]=nil
-                removed=removed+1
-            elseif t.action==1 then
-                local point=held[t.id]
-                local delta=v(point.x-t.pivot1.x,point.y-t.pivot1.y,point.z-t.pivot1.z)
-                assert(mag(delta)>0 and mag(delta)<=0.146)
-                updates=updates+1
-                return 0
-            else
-                if exit=="refuse" then return 0 end
-                assert(kind==10 and not held[t.id] and t.max_pull_force>0)
-                assert(t.entity_part_id_1==9 or t.entity_part_id_1==16)
-                held[t.id]=t.pivot
-                created=created+1
-                return t.id
-            end
-        end
+        local pins=0
+        function e:SetPhysicParams() pins=pins+1 end
         game:wait(0.08)
         e.dead=true
-        game:wait(0.33)
-        assert(created==0)
         for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
-        game:wait(0.52)
-        if exit=="refuse" then
-            assert(created==0 and table.concat(game.hud," "):match("guidage refuse"))
+        game:wait(0.56)
+        assert(#e.pushes>0 and table.concat(game.hud," "):match("cordes 2"))
+        if exit=="time" then game:wait(3.1)
+        elseif exit=="toggle" then game:cmd("toggle")
+        elseif exit=="mains" then game.FedhoriaKCD.set("mains",0)
+        elseif exit=="reload" then game.restart()
+        elseif exit=="revive" then e.dead=false
+        elseif exit=="air" then game.ground=false
+        elseif exit=="guide" then game.FedhoriaKCD.set("guide",0)
+        else function e:GetWorldPos() error("unloaded") end end
+        local n=#e.pushes
+        game:wait(0.2)
+        assert(pins==0)
+        if exit=="guide" then
+            -- Only local joint bending remains, without a chest pull.
+            for k=n+1,#e.pushes do assert(e.pushes[k].key~="chest") end
         else
-            assert(created==2 and updates>4)
-            if exit=="time" then game:wait(3.1)
-            elseif exit=="toggle" then game:cmd("toggle")
-            elseif exit=="guide" then game.FedhoriaKCD.set("guide",0)
-            elseif exit=="reload" then game.restart()
-            elseif exit=="revive" then e.dead=false
-            elseif exit=="air" then game.ground=false
-            else function e:GetWorldPos() error("unloaded") end end
-            game:wait(0.1)
-            assert(removed==2 and not next(held),exit)
+            assert(n==#e.pushes,exit)
         end
+    end
+end)
+check("stagger begins gently, before any hand pull",function()
+    local s=Fedh.new(0,z,front)
+    for i=1,10 do
+        local f=frame(i/30,true)
+        f.height,f.velocity=1.3,z
+        Fedh.step(s,f,function(k,p,j,channel)
+            if i==1 then near(mag(j),0) end
+            if i<=3 then assert(not channel:match("^cord")) end
+        end)
     end
 end)
 check("arms first exposed at landing, high IDs, gaps and namespaced joints",function()
@@ -850,14 +905,11 @@ check("arms first exposed at landing, high IDs, gaps and namespaced joints",func
     function e:GetBonePos(name)
         for id,k in pairs(parts) do if name==names[id] and (ready or id<=3) then return self.p[k] end end
     end
-    local guidances=0
-    game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
-    function e:SetPhysicParams(kind,t)
-        if kind==10 and not t.action then
-            assert(t.entity_part_id_1==303 or t.entity_part_id_1==304)
-            guidances=guidances+1
-        end
-        return t.id
+    local actual={}
+    local impulse=e.AddImpulse
+    function e:AddImpulse(idx,...)
+        actual[idx]=true
+        impulse(self,idx,...)
     end
     game:wait(0.08)
     e.dead=true
@@ -865,8 +917,8 @@ check("arms first exposed at landing, high IDs, gaps and namespaced joints",func
     ready=true
     for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
     game:wait(0.65)
-    assert(guidances==2 and game:cmd("os"):find("Wrist_01",1,true))
-    assert(table.concat(game.hud," "):match("main ventre.*guidage demande 2"))
+    assert(actual[303] and actual[304] and game:cmd("os"):find("Wrist_01",1,true))
+    assert(table.concat(game.hud," "):match("main ventre.*cordes 2"))
 end)
 check("name-only wrist positions keep impulses without guessing a part ID",function()
     local game=world()
@@ -887,7 +939,7 @@ check("name-only wrist positions keep impulses without guessing a part ID",funct
     game:wait(0.65)
     assert(game:cmd("os"):find("Hand (position)",1,true))
     assert(calls==0 and #e.pushes>0)
-    assert(table.concat(game.hud," "):match("main ventre.*impulsions"))
+    assert(table.concat(game.hud," "):match("main ventre.*cordes 2"))
 end)
 check("forearm-only guidance releases with no fictitious wrist score",function()
     local game=world()
@@ -897,21 +949,14 @@ check("forearm-only guidance releases with no fictitious wrist score",function()
         if not name:match("Hand") then return read(self,name) end
     end
     game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
-    local created,removed=0,0
-    function e:SetPhysicParams(kind,t)
-        if kind==11 then removed=removed+1
-        elseif not t.action then
-            assert(t.entity_part_id_1==9 or t.entity_part_id_1==16)
-            created=created+1
-        end
-        return t.id
-    end
+    local pins=0
+    function e:SetPhysicParams() pins=pins+1 end
     game:wait(0.08)
     e.dead=true
     for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
     game:wait(3.6)
     local hud=table.concat(game.hud," ")
     assert(hud:find("relais avant-bras",1,true) and not hud:find("12 cm"))
-    assert(created==2 and removed==2)
+    assert(pins==0 and hud:match("cordes 2"))
 end)
 print(total.." tests passed")

@@ -148,10 +148,22 @@ local function readPose(e,s)
     local head = p.head or vector(optional(e.actor,"GetHeadPos"))
     if head and length(sub(head,root))>3 then head=nil end
     if not p.pelvis and p.Lhip and p.Rhip then p.pelvis=mix(p.Lhip,p.Rhip,0.5) end
-    s.synthetic=not (p.pelvis or p.chest or center)
-    p.pelvis = p.pelvis or center or add(root,mul(up,0.92))
-    p.head = head or add(p.pelvis,mul(up,0.65))
-    p.chest = p.chest or mix(p.pelvis,p.head,0.55)
+    -- A synthetic standing pose is unsuitable as an attachment after a fall.
+    -- Recover the trunk from the shoulders and head before using root offsets.
+    local shoulders=p.Lshoulder and p.Rshoulder and mix(p.Lshoulder,p.Rshoulder,0.5)
+    local upper=shoulders or p.neck or p.chest
+    local lower=p.pelvis or center
+    local axis
+    if upper and lower then axis=unit(sub(upper,lower))
+    elseif upper and head then axis=unit(sub(head,upper))
+    elseif lower and head then axis=unit(sub(head,lower)) end
+    s.synthetic=not (lower or upper)
+    s.trunkKnown=axis and length(axis)>0.9 or false
+    if not s.trunkKnown then axis=up end
+    p.pelvis=lower or (upper and sub(upper,mul(axis,p.chest and 0.37 or 0.51)))
+        or add(root,mul(up,0.92))
+    p.head=head or add(p.pelvis,mul(axis,0.65))
+    p.chest=p.chest or mix(p.pelvis,p.head,0.55)
     return p,spin,center
 end
 
@@ -184,7 +196,7 @@ local function boneVelocity(e,s,key,fallback)
     return fallback
 end
 
-local function simulate(e,s,now,dt,output,guide)
+local function simulate(e,s,now,dt,output)
     local p,spin,center = readPose(e,s)
     if not p then return false end
     local missing=not (p.Lhand and p.Rhand and p.Lelbow and p.Relbow)
@@ -227,7 +239,7 @@ local function simulate(e,s,now,dt,output,guide)
     end
     local frame = {
         now=now, dt=dt, pos=p, spin=spin, velocity=velocity,
-        center=center, floorAt=floorAt, guide=guide,
+        center=center, floorAt=floorAt,
         wake=function()
             if e.AwakePhysics and pcall(e.AwakePhysics,e,1) then s.wakes=(s.wakes or 0)+1 end
             if cfg.guide==1 and s.joints.pelvis then
