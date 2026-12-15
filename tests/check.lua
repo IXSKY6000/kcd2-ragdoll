@@ -2,6 +2,7 @@
 local file=assert(io.open(arg[1],"rb"))
 local source=file:read("*a")
 file:close()
+local diagnostic=arg[3]=="True"
 local total=0
 local function check(label,test)
     test()
@@ -34,6 +35,8 @@ local function world()
     local w={time=0, queue={}, entities={}, commands={}, messages={}, ground=true, called=0}
     w.player={id=1,GetWorldPos=function() return z end}
     w.ent_all=287
+    w.hud={}
+    w.Game={SendInfoText=function(msg) table.insert(w.hud,msg) end}
     w.SinglePlayer={Client={OnHit=function(self,hit)
         w.called=w.called+1
         return "chain",hit.target
@@ -88,6 +91,11 @@ local function world()
         e.human={IsMounted=function() return e.horse end}
         function e:GetWorldPos() return z end
         function e:GetVelocity() return self.velocity end
+        e.launches={}
+        function e:SetVelocity(velocity)
+            assert(self.dead or self.hp==0)
+            table.insert(self.launches,velocity)
+        end
         function e:GetDirectionVector() return front end
         local joints={"Pelvis","Spine2","Neck","Head"}
         for _,side in ipairs({"L","R"}) do
@@ -108,7 +116,7 @@ local function world()
         function e:GetBoneVelocity(slot,name) return self.velocity end
         function e:GetBoneAngularVelocity(slot,name) return z end
         function e:AddImpulse(part,pos,dir,n)
-            assert(self.dead and not self.out and not self.horse)
+            assert((self.dead or self.hp==0) and not self.horse and (not self.out or self.hp==0))
             near(mag(dir),1)
             assert(n>0 and n<=17.5 and mag(pos)<4)
             self.pushes[#self.pushes+1]={key=keys[part+1] or "auto",n=n,dir=dir}
@@ -120,6 +128,7 @@ local function world()
     return w
 end
 local w=world()
+w.FedhoriaKCD=nil
 local Fedh=setfenv(assert(loadstring(source.."\nreturn Fedh")),w)()
 check("Source thresholds, support and projected playback",function()
     local slow=Fedh.new(0,v(0.761,0,0),front)
@@ -253,7 +262,7 @@ check("running, both skeletons, fall, despawn and revive",function()
     assert(legs and #b.pushes>0)
     game.ground=false
     game:wait(0.15)
-    assert(game:cmd("status"):match("libres=2"))
+    assert(game:cmd("status"):match("libres=2"),table.concat(game.messages," \n"))
     local n,m=#a.pushes,#b.pushes
     game.entities[2]=nil
     b.dead=false
@@ -295,8 +304,8 @@ check("sub-threshold pulls accumulate, paired torso corrections stay balanced",f
     game:wait(0.08)
     game.SinglePlayer.Client:OnHit({target=e,pos=e.p.chest})
     e.dead=true
-    -- Hit handling now starts at t=81 ms. Inspect the first physics tick at 150 ms.
-    game:wait(0.08)
+    -- Inspect the first physics tick, before the second contribution.
+    game:wait(0.047)
     assert(#e.pushes>0)
     local function handCount()
         local n=0
@@ -332,12 +341,12 @@ local function instrument(e,profile)
     e.stops,e.requests,e.direct=0,0,0
     e.profile=profile
     function e:StopAnimation(slot,layer)
-        assert(slot==0 and layer==0 and self.dead)
+        assert(slot==0 and layer==-1 and (self.dead or self.hp==0))
         self.stops=self.stops+1
     end
     function e.actor:GetPhysicalizationProfile() return e.profile end
     function e.actor:SetPhysicalizationProfile(name)
-        assert(name=="ragdoll" and e.dead)
+        assert(name=="ragdoll" and (e.dead or e.hp==0))
         e.requests=e.requests+1
         e.profile=name
     end
@@ -412,5 +421,158 @@ check("missing profile getter and setter fall back to actor ragdoll",function()
     e.dead=true
     game:wait(0.6)
     assert(e.direct==1 and e.stops==1)
+end)
+
+local function setHealth(e,hp)
+    e.hp=hp
+    e.soul={GetState=function(self,name)
+        assert(name=="health")
+        return e.hp
+    end}
+end
+check("positive to zero HP skips a delayed death flag within one 16 ms interval",function()
+    local game=world()
+    local e=game:npc(2)
+    setHealth(e,18)
+    instrument(e,"alive")
+    game:wait(0.081)
+    e.hp=0
+    game:wait(0.016)
+    assert(not e.dead and e.stops==1 and e.requests==1 and e.profile=="ragdoll")
+    game:wait(0.6)
+    assert(#e.pushes>0 and #e.launches==(diagnostic and 1 or 0))
+    if diagnostic then
+        near(e.launches[1].z,5.5)
+        near(e.launches[1].x,2.4)
+        assert(table.concat(game.hud," "):match("0 PV"))
+        assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
+    else
+        assert(#game.hud==0)
+    end
+    e.dead=true
+    game:wait(1.7)
+    assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
+end)
+check("zero crossing during unconscious transition, but no push for a live KO",function()
+    local game=world()
+    local a,b=game:npc(2),game:npc(3)
+    for _,e in ipairs({a,b}) do
+        setHealth(e,24)
+        instrument(e,"alive")
+    end
+    game:wait(0.09)
+    a.out,b.out=true,true
+    a.hp,b.hp=0,10
+    game:wait(0.6)
+    assert(a.stops==1 and a.profile=="ragdoll")
+    assert(b.stops==0 and #b.launches==0 and #b.pushes==0)
+end)
+check("zero at first sight, lost source and positive health never fake a crossing",function()
+    local game=world()
+    local old,missing,live=game:npc(2),game:npc(3),game:npc(4)
+    for _,e in ipairs({old,missing,live}) do
+        setHealth(e,18)
+        instrument(e,"alive")
+    end
+    old.hp=0
+    game:wait(0.08)
+    missing.soul=nil
+    function missing.actor:GetHealth() return 0 end
+    live.hp=0.01
+    game:wait(0.7)
+    for _,e in ipairs({old,missing,live}) do
+        assert(e.stops==0 and #e.pushes==0 and #e.launches==0)
+    end
+end)
+check("actor fallback and fresh wrappers still detect the same human by ID",function()
+    local game=world()
+    local e=game:npc(2,"Civilian")
+    e.soul={}
+    e.hp=1
+    e.actor.IsDead=nil
+    function e.actor:GetHealth() return self==e.actor and e.hp or nil end
+    instrument(e,"alive")
+    local function view() return setmetatable({},{__index=e}) end
+    game.System.GetEntitiesInSphere=function() return {view(),game.player} end
+    game.System.GetEntity=function() return view() end
+    game:wait(0.07)
+    e.hp=0
+    game:wait(0.5)
+    assert(e.requests==1 and #e.pushes>0)
+    assert(game:cmd("status"):match("chutes=1 "))
+end)
+check("the physical slot is used once when both actor methods are ignored",function()
+    local game=world()
+    local e=game:npc(2)
+    setHealth(e,100)
+    instrument(e,"alive")
+    function e.actor:SetPhysicalizationProfile() e.requests=e.requests+1 end
+    function e.actor:RagDollize() e.direct=e.direct+1 end
+    local slots=0
+    function e:RagDollize(slot)
+        assert(slot==0)
+        slots=slots+1
+        self.profile="ragdoll"
+    end
+    game:wait(0.08)
+    e.hp=0
+    game:wait(0.6)
+    assert(slots==1 and e.requests==1 and e.direct==1 and e.stops==3)
+end)
+check("recovery before test pulse cancels the queued motion",function()
+    local game=world()
+    local e=game:npc(2)
+    setHealth(e,1)
+    instrument(e,"alive")
+    game:wait(0.08)
+    e.hp=0
+    game:wait(0.025)
+    assert(e.stops==1)
+    e.hp=20
+    game:wait(0.5)
+    assert(#e.launches==0 and #e.pushes==0 and e.stops==1)
+end)
+check("Systems entry loads at most one controller, banner only in TEST",function()
+    local game=world()
+    local loadBoot=assert(loadfile(arg[2]))
+    local reloads=0
+    game.Script.ReloadScript=function(path)
+        assert(path=="Scripts/Mods/fedhoria_kcd.lua")
+        reloads=reloads+1
+        setfenv(assert(loadstring(source)),game)()
+    end
+    game.FedhoriaKCD=nil
+    game.queue={}
+    setfenv(loadBoot,game)()
+    setfenv(loadBoot,game)()
+    setfenv(assert(loadstring(source)),game)()
+    assert(reloads==1 and #game.queue==1)
+    assert(game.FedhoriaKCD.diagnostic==diagnostic)
+    game.System.GetCVar=function(name) return 0 end
+    game:wait(1.7)
+    assert(#game.queue==1 and #game.hud==(diagnostic and 1 or 0))
+    if diagnostic then
+        assert(game.hud[1]:match("Fedhoria TEST 0%.3%.0"))
+        assert(table.concat(game.messages," "):match("wh_HitReaction_Enabled=0"))
+    end
+end)
+check("broken physics probe does not prevent the final slot request or TEST pulse",function()
+    local game=world()
+    local e=game:npc(2)
+    setHealth(e,60)
+    instrument(e,"alive")
+    local movement,slot=nil,nil
+    function e.actor:SetMovementControlledByAnimation(enabled) movement=enabled end
+    function e.actor:SetPhysicalizationProfile() end
+    function e.actor:RagDollize() end
+    function e:RagDollize(i) slot=i end
+    game.Physics.RayWorldIntersection=function() error("raycast unavailable") end
+    game:wait(0.08)
+    assert(movement==nil)
+    e.hp=0
+    game:wait(0.6)
+    assert(movement==false and slot==0)
+    assert(#e.launches==(diagnostic and 1 or 0))
+    assert(table.concat(game.messages," "):match("raycast unavailable"))
 end)
 print(total.." tests passed")

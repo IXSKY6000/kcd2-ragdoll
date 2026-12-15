@@ -1,48 +1,55 @@
 # Fedhoria KCD · Ragdolls actifs pour Kingdom Come: Deliverance II
 
-**Version 0.2.0 expérimentale pour PC.** Ce portage non officiel reprend le contrôleur physique de l’archive *Older Fedhoria* (Garry’s Mod, 2021). Les tests Lua utilisent un moteur simulé. Le chargement, le comportement des corps et les performances dans KCD II restent à vérifier.
+**Version expérimentale 0.3.0 pour PC.** Ce portage non officiel reprend le contrôleur physique de l’archive *Older Fedhoria* (Garry’s Mod, 2021). Les deux archives sont testées sous Lua 5.1 avec une simulation des fonctions du jeu. Le rendu et les performances dans KCD II restent à vérifier.
 
-## Passage immédiat au ragdoll
+## Choisir une seule version
 
-La version 0.2.0 vise à supprimer la petite animation qui précède la chute. Elle redirige 76 réactions de mort de PNJ humains à pied vers la variante native `ragdoll` de durée nulle, sans fondu ni déplacement animé. Deux correctifs XML sont chargés au démarrage. Le jeu peut encore imposer une cinématique, une exécution synchronisée ou une réaction ajoutée par un autre mod.
+| Téléchargement | Comportement attendu |
+| --- | --- |
+| [TEST 0.3.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.3.0-TEST.zip) | Messages à l’écran et une projection volontairement exagérée vers le haut et le côté au début de la chute. |
+| [Standard 0.3.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.3.0.zip) | Même surveillance des PV et même contrôleur, sans projection de test ni messages automatiques. |
 
-Quand le jeu signale un impact sur un PNJ déjà observé vivant, le script vérifie sa mort au prochain déclenchement du minuteur. Si une animation reste active, il demande l’arrêt de la couche de base et le passage au profil physique `ragdoll`. Il vérifie ensuite le profil et ne réessaie qu’une fois si nécessaire. Sans événement d’impact, la détection périodique reste active.
+**Réserve TEST à une sauvegarde séparée.** Son fichier `mod.cfg` demande au jeu de désactiver les systèmes de réaction aux impacts. Ces réglages globaux peuvent aussi affecter les réactions du joueur, les animaux et les coups non mortels. La projection peut déplacer les corps. Pour revenir au comportement standard, ferme complètement le jeu et remplace le dossier entier.
 
-## Installer
+## Installation ou mise à jour
 
-1. Ferme le jeu et garde une sauvegarde de test. [Télécharge le ZIP du mod](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.2.0.zip).
-2. Si tu as déjà la version 0.1.0, remplace son dossier `fedhoria_kcd` par celui du nouveau ZIP. Pour une première installation, ouvre le dossier de KCD II qui contient `Bin` et `Data`. Crée `Mods` s’il manque. Extrais le ZIP **dans `Mods`**. Laisse le fichier `.pak` intact.
-3. Si tu as déjà un fichier `Mods/mod_order.txt`, ajoute une ligne `fedhoria_kcd`. Sans ce fichier, le chargement est automatique.
-4. Lance le jeu puis charge ta sauvegarde. Aucun modèle de Garry’s Mod, chargeur de DLL ou autre mod n’est requis.
+1. Ferme KCD II. Ouvre le dossier du jeu qui contient `Bin` et `Data`. Crée `Mods` s’il manque.
+2. Si tu as déjà le mod, déplace l’ancien dossier `fedhoria_kcd` hors de `Mods`. Extrais **un seul** ZIP dans `Mods`. Laisse le fichier `.pak` intact.
+3. Si `Mods/mod_order.txt` existe, vérifie qu’il contient une ligne `fedhoria_kcd`. Sinon, le chargement est automatique.
+4. Redémarre le jeu et charge une sauvegarde. Aucun autre mod ni modèle de Garry’s Mod n’est requis.
 
 ```text
 KingdomComeDeliverance2/
 └── Mods/
     └── fedhoria_kcd/
         ├── mod.manifest
+        ├── mod.cfg
         └── Data/
             └── fedhoria_kcd.pak
 ```
 
-Pour retrouver les animations précédentes avec le contrôleur, réinstalle la [version 0.1.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.1.0.zip) à la place de la 0.2.0 et redémarre le jeu. Ne charge pas les deux versions ensemble.
+Pour désinstaller, ferme le jeu, retire ce dossier et enlève son identifiant de la liste de chargement si tu l’avais ajouté. La [version 0.2.0](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/main/downloads/Fedhoria-KCD-0.2.0.zip) reste disponible pour comparaison.
 
-Pour désinstaller, ferme le jeu, retire ce dossier et enlève son identifiant de la liste de chargement si tu l’avais ajouté.
+## Vérification rapide avec TEST
 
-## Vérifier en jeu
+1. Après le chargement, cherche **Fedhoria TEST 0.3.0** à l’écran. Le nombre de PNJ correspond au dernier relevé dans un rayon de 30 m. La commande `fed_status` permet de refaire le point près de PNJ vivants.
+2. Observe une mort ordinaire d’un PNJ humain à pied déjà présent à proximité. Le message **0 PV** signale une baisse mesurée de PV positifs à zéro. **IsDead** indique que le jeu a signalé la mort directement. Les corps déjà morts lors du premier relevé sont ignorés.
+3. Un seul mouvement de test est demandé environ 0,15 s après la détection. Le message suivant indique le profil physique renvoyé par le jeu et la vitesse verticale mesurée au relevé suivant. Aucun de ces messages ne garantit à lui seul que le moteur a interrompu l’animation.
+4. Si le test échoue, cherche `[FedhoriaKCD]` dans `kcd.log` à la racine du jeu. Les lignes `Chute`, `Relais`, `TEST mouvement` et `TEST vitesse verticale` permettent de distinguer la détection des PV du mouvement réellement mesuré. Si le journal ne mentionne pas le script, cherche `[Mod]` et vérifie le chemin du manifeste ainsi que l’ordre de chargement.
 
-Dans le fichier `kcd.log` à la racine du jeu, cherche `[FedhoriaKCD]` puis `Surveillance active`. Si le premier message manque, cherche `[Mod]` et vérifie l’arborescence et l’ordre de chargement.
+## Comment fonctionne la bascule
 
-Le script observe les PNJ humains à pied dans un rayon de 30 m. Les tables XML s’appliquent à toutes les distances. Pour isoler la physique de Fedhoria, charge une sauvegarde avant une chute ordinaire, observe la chute, puis recommence avec `fed_toggle`. Les corrections Lua seront suspendues et les tables de ragdoll immédiat resteront chargées. Un corps déjà au sol au chargement est ignoré. Le personnage joueur et les animaux sont exclus.
+La version 0.3.0 lit la santé du PNJ avec `soul:GetState("health")`, puis utilise `actor:GetHealth()` si nécessaire. Pour les PNJ repérés, elle demande un relevé toutes les 16 ms, dans les limites du moteur. Elle compare deux mesures de la même source. Un passage de PV positifs à zéro déclenche la bascule même si le jeu signale encore le PNJ comme inconscient. Une perte de connaissance avec des PV positifs ne suffit pas. Le script ne modifie ni les PV ni les dégâts.
+
+Le script demande de couper le déplacement piloté par l’animation et d’arrêter toutes les couches du personnage, puis demande le profil `ragdoll`. Si le profil reste bloqué, il tente une autre méthode de l’acteur puis, en dernier recours, la bascule physique du modèle. Les demandes sont limitées dans le temps. Certaines scènes synchronisées, cinématiques ou modifications concurrentes peuvent encore imposer une pose.
+
+Deux correctifs XML ciblent aussi 76 réactions de mort de PNJ humains à pied au chargement du jeu. Les tables et les réglages de `mod.cfg` restent chargés quand la partie Lua est suspendue. La version TEST consigne la valeur lue des réglages dans le journal lorsque le jeu les expose. Le moteur peut ignorer certaines options.
 
 | Commande de console | Effet pour la session |
 | --- | --- |
-| `fed_status` | Affiche l’activité et les compteurs dans le journal. |
+| `fed_status` | Affiche les compteurs de PNJ et de chutes et écrit les détails dans le journal. |
 | `fed_power` | Passe de la force normale à 125 %, puis à 65 %, puis revient à 100 %. |
-| `fed_toggle` | Suspend ou réactive la partie Lua. Les deux tables restent en place. |
-
-Dans `kcd.log`, `transition=natif` indique que le moteur signalait déjà le profil ragdoll. `transition=SetPhysicalizationProfile` ou `transition=RagDollize` signale une demande du script. `transition=XML seul` signifie que les fonctions de bascule Lua manquent. Ces messages ne permettent pas de mesurer la durée d’une animation à l’écran.
-
-Une ligne `Chute` indique le nombre d’os reconnus, le mode de mouvement et la présence éventuelle d’un point d’impact. `os=0` après une chute indique que le script tente seulement une correction globale du torse. Le compteur `impulsions` indique le nombre de demandes envoyées au moteur. Le moteur peut les ignorer. Si un corps tremble, essaie 65 % ou suspends le mod. Pour signaler un problème, précise la version du jeu et copie les lignes `[FedhoriaKCD]` pertinentes.
+| `fed_toggle` | Suspend ou réactive la partie Lua. |
 
 ## Fidélité au contrôleur de 2021
 
@@ -73,7 +80,7 @@ python3 build.py
 python3 tests/run.py lua5.1
 ```
 
-Le ZIP final est créé dans `dist/`. Les tests rouvrent les deux archives, vérifient le manifeste et exécutent le script extrait du PAK. Ils couvrent notamment l’asservissement du torse, les seuils physiques, les contacts, l’immersion, la détection des PNJ et les rechargements.
+Les deux ZIP sont créés dans `dist/`. Les tests rouvrent les deux archives, vérifient le manifeste et exécutent le script extrait du PAK. Ils couvrent notamment l’asservissement du torse, les seuils physiques, les contacts, l’immersion, la détection des PNJ et les rechargements.
 
 Les identifiants de `src/death_fragments.csv` correspondent aux tables [hit_reaction et actor_anim_action de référence](https://github.com/muyuanjin/kcd2-mod-docs/tree/9cb067543245ec5cf4e27b3d21e32485a35db518/Libs/Tables/action). Pour actualiser cet index après une mise à jour, utilise `python3 death_tables.py /chemin/vers/Libs/Tables/action` sur les deux XML extraits du jeu, puis vérifie la sélection avant de reconstruire le paquet. Le générateur conserve la catégorie de mort et les critères de sélection du jeu. Il remplace les paramètres de lecture des deux tables en gardant leurs identifiants communs.
 

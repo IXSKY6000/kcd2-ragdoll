@@ -1,10 +1,18 @@
 -- One polling loop per session. Pending impact callbacks validate their live record.
-local mod = {}
+local mod = {version=VERSION, diagnostic=DIAGNOSTIC}
 FedhoriaKCD = mod
 local enabled, scale = true, 1
 local live, active, stats
 local generation, nextScan, lastTime = 0,0,nil
 local warned = {}
+local bannerAt, lastNotice
+local function notice(message)
+    if Game and Game.SendInfoText then
+        local ok=pcall(Game.SendInfoText,message,false,nil,3)
+        if ok then return end
+    end
+    if Game and Game.ShowNotification then pcall(Game.ShowNotification,message) end
+end
 local function log(message)
     System.LogAlways("[FedhoriaKCD] "..message)
 end
@@ -17,11 +25,13 @@ local function reset()
     live,active={},{}
     stats={scans=0,nearby=0,started=0,impulses=0,air=0,joints=0}
     nextScan,lastTime=0,nil
+    lastNotice=nil
     warned={}
 end
 reset()
 
 function mod.status()
+    notice(string.format("Fedhoria %s | PNJ %d | Chutes %d",VERSION,stats.nearby,stats.started))
     log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d os=%d impulsions=%d libres=%d",
         tostring(enabled),scale,stats.scans,stats.nearby,stats.started,
         stats.joints,stats.impulses,stats.air))
@@ -37,91 +47,58 @@ function mod.power()
 end
 
 local function nowSeconds()
-    return System.GetCurrTime()
+    return System.GetCurrTime and System.GetCurrTime() or _time
 end
 
-local function excluded(e)
-    if e==player or e==g_localActor or not e.actor or not e.id then return true end
-    if e.class~="NPC" and e.class~="NPC_Female" then return true end
-    if e.Properties and (e.Properties.bIsDummy==true or e.Properties.ControlProfile==1) then return true end
-    return (e.IsHidden and e:IsHidden()) or (e.human and e.human.IsMounted and e.human:IsMounted())
-        or (e.actor.IsUnconscious and e.actor:IsUnconscious())
-end
-
-local function profileOf(actor)
-    local value=optional(actor,"GetPhysicalizationProfile")
-    if type(value)=="string" then return string.lower(value) end
-end
-
--- The two data patches select HitDeath/ragdoll before playback. For an
--- already started death reaction, stop only the character's base layer.
--- Use actor-level transitions to keep physics under the game's ownership.
-local function forceRagdoll(e,before,retry)
-    local actor=e.actor
-    if before=="ragdoll" then return "natif" end
-    local setter=type(actor.SetPhysicalizationProfile)=="function"
-    local direct=type(actor.RagDollize)=="function"
-    if not setter and not direct then return "XML seul" end
-    optional(e,"StopAnimation",0,0)
-    local method
-    if direct and (not setter or retry) then
-        method="RagDollize"
-        local ok,result=pcall(actor.RagDollize,actor)
-        if not ok or result==false then warn(method,result) end
-    else
-        method="SetPhysicalizationProfile"
-        local ok,result=pcall(actor.SetPhysicalizationProfile,actor,"ragdoll")
-        if not ok or result==false then
-            warn(method,result)
-            if direct then
-                method="RagDollize"
-                optional(actor,method)
-            end
-        end
-    end
-    return method
-end
-
+-- Key records by entity ID. Some engine queries return different Lua tables
+-- for the same NPC. Never arm on a corpse first seen after loading a save.
 local function observe(e,now,fresh)
-    if excluded(e) then return end
-    local dead=e.actor:IsDead()
-    local old=live[e]
-    if dead==false or dead==0 then
-        if not fresh then return end
-        local record=old or {}
-        record.velocity=vector(optional(e,"GetVelocity")) or zero
-        record.time,record.id=now,e.id
-        fresh[e]=record
-        stats.nearby=stats.nearby+1
+    if excluded(e) or active[e.id] then return end
+    local id=e.id
+    local state,hp,source=life(e)
+    local old=live[id]
+    if state=="live" or (state=="out" and hp and hp>0) then
+        local record=old or {id=id}
+        if fresh then
+            record.velocity=vector(optional(e,"GetVelocity")) or zero
+            fresh[id]=record
+        end
+        record.time,record.hp,record.source=now,hp,source
         return
     end
-    if dead~=true and dead~=1 then return end
-    if not old or now-old.time>0.35 or active[e] then return end
-    live[e]=nil
+    if not old or now-old.time>0.35 then return end
+    local crossed=hp and hp<=0 and old.hp and old.hp>0 and source==old.source
+    if state~="dead" and not crossed then return end
+    live[id]=nil
     local hit=old.hitTime and now-old.hitTime<0.35 and old.hit or nil
     local front=vector(optional(e,"GetDirectionVector")) or vec(0,1,0)
     local velocity=vector(optional(e,"GetVelocity")) or zero
-    if length(flat(velocity))<0.01 then velocity=old.velocity end
+    if length(flat(velocity))<0.01 then velocity=old.velocity or zero end
     local s=Fedh.new(now,velocity,front,hit)
-    s.id,s.time=e.id,now
+    s.id,s.time,s.crossed,s.source=id,now,crossed,source
     s.residual={}
-    local profile=profileOf(e.actor)
-    local transition=forceRagdoll(e,profile,false)
-    if transition~="XML seul" then s.verifyAt=now+0.06 end
-    if type(e.AddImpulse)~="function" then warn("AddImpulse","indisponible") return end
-    s.joints,stats.joints=rig(e)
-    active[e]=s
+    active[id]=s
     stats.started=stats.started+1
-    log(string.format("Chute #%d, %d os reconnus, %s, profil=%s, transition=%s, impact=%s",
-        stats.started,stats.joints,s.running and "course" or "ressorts",
-        tostring(profile),transition,tostring(hit~=nil)))
+    local before=profileOf(e.actor)
+    local method=transition(e,s,1)
+    s.nextStage=2
+    local reason=crossed and "0 PV" or "IsDead"
+    if DIAGNOSTIC and (not lastNotice or now-lastNotice>0.6) then
+        notice("Fedhoria TEST | "..reason.." | "..method)
+        lastNotice=now
+    end
+    log(string.format("Chute #%d, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s, impact=%s",
+        stats.started,reason,tostring(old.hp),tostring(hp),tostring(source),
+        tostring(before),method,tostring(hit~=nil)))
+    s.joints,stats.joints=rig(e)
+    log(string.format("Squelette : %d os reconnus, %s",stats.joints,s.running and "course" or "ressorts"))
 end
 
 -- Check once on the next timer after OnHit, before the next 100 ms scan.
 -- Retain neither the engine's hit object nor an entity across save loads.
 local function scheduleImpact(hit)
     local target=hit and hit.target
-    local entry=live[target]
+    local entry=target and live[target.id]
     if not entry then return end
     entry.hit,entry.hitTime=vector(hit.pos),nowSeconds()
     if entry.queued then return end
@@ -130,7 +107,7 @@ local function scheduleImpact(hit)
         entry.queued=nil
         if not enabled or token~=generation then return end
         local targetNow=System.GetEntity(entry.id)
-        if targetNow and live[targetNow]==entry and not active[targetNow] then
+        if targetNow and live[entry.id]==entry and not active[entry.id] then
             local ok,err=pcall(observe,targetNow,nowSeconds(),nil)
             if not ok then warn("impact",err) end
         end
@@ -154,7 +131,6 @@ end
 
 local function scan(hero,now)
     local fresh={}
-    stats.nearby=0
     local function collect(list)
         for _,e in pairs(list or {}) do
             local ok,err=pcall(observe,e,now,fresh)
@@ -162,34 +138,73 @@ local function scan(hero,now)
         end
     end
     local pos=hero:GetWorldPos()
-    if System.GetEntitiesInSphereByClass then
+    -- Human actors can be registered under a more specific class name.
+    local ok,list=false,nil
+    if System.GetEntitiesInSphere then
+        ok,list=pcall(System.GetEntitiesInSphere,pos,30)
+    end
+    if ok and type(list)=="table" then collect(list) end
+    if not next(fresh) and System.GetEntitiesInSphereByClass then
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC"))
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC_Female"))
-    else
-        collect(System.GetEntitiesInSphere(pos,30))
     end
     live=fresh
+    stats.nearby=0
+    for _ in pairs(live) do stats.nearby=stats.nearby+1 end
     stats.scans=stats.scans+1
     if stats.scans==1 then log("Surveillance active (30 m)") end
 end
 
-local function advance(e,s,now)
-    if System.GetEntity(s.id)~=e or excluded(e) then return false end
-    local dead=e.actor:IsDead()
-    if dead~=true and dead~=1 then return false end
-    local dt=now-s.time
-    if dt<=0 then return true end
-    if dt>0.35 then return false end
-    s.time=now
-    if s.verifyAt and now>=s.verifyAt then
-        s.verifyAt=nil
-        local profile=profileOf(e.actor)
-        -- Retry once if the animation system reclaimed the live profile.
-        if profile=="alive" or profile=="unragdoll" then
-            local method=forceRagdoll(e,profile,true)
-            log("Seconde demande via "..method..", profil="..tostring(profileOf(e.actor)))
+-- Between spatial queries only revisit known living actors. A late IsDead
+-- flag must neither delay the switch nor cancel an ongoing zero-HP fall.
+local function poll(now)
+    for id in pairs(live) do
+        local e=System.GetEntity(id)
+        if e and e.id==id then
+            local ok,err=pcall(observe,e,now,nil)
+            if not ok then warn("PV",err) end
+        else
+            live[id]=nil
         end
     end
+end
+
+local function advance(id,s,now)
+    local dt=now-s.time
+    if dt<0.030 then return true end
+    if dt>0.35 then return false end
+    local e=System.GetEntity(id)
+    if excluded(e) or e.id~=id then return false end
+    local state,hp,source=life(e)
+    if state~="dead" and not (s.crossed and source==s.source and hp and hp<=0) then return false end
+    s.time=now
+    local age=now-s.originTime
+    -- Give the actor transition a frame. If it is rejected or overwritten,
+    -- try the alternative binding, then physicalize the character slot once.
+    if s.nextStage and age>=(s.nextStage==2 and 0.045 or 0.115) then
+        local profile=profileOf(e.actor)
+        if profile~="ragdoll" and not s.slotUsed and (profile or (s.crossed and e.RagDollize)) then
+            local method=transition(e,s,s.nextStage)
+            log("Relais "..s.nextStage.." : "..method..", profil="..tostring(profileOf(e.actor)))
+        end
+        if s.nextStage==2 then s.nextStage=3 else s.nextStage=nil end
+    end
+    if DIAGNOSTIC and not s.probed and age>=0.15 then
+        s.probed=true
+        local motion=testMotion(e,s)
+        local profile=profileOf(e.actor) or "inconnu"
+        log("TEST mouvement="..motion..", profil="..profile)
+    elseif DIAGNOSTIC and s.probed and not s.measured then
+        s.measured=true
+        local v=vector(optional(e,"GetVelocity"))
+        local reading=v and string.format("%.1f m/s",v.z) or "inconnue"
+        log("TEST vitesse verticale mesuree="..reading)
+        if not lastNotice or now-lastNotice>0.15 then
+            notice("Fedhoria TEST | profil "..(profileOf(e.actor) or "inconnu").." | vz "..reading)
+            lastNotice=now
+        end
+    end
+    if not e.AddImpulse or not s.joints then return age<0.3 end
     -- Some articulated bodies discard impulses below 4% of their mass.
     -- Integrate the missing impulse per endpoint, never across a pause.
     local mass=optional(e,"GetMass")
@@ -208,7 +223,14 @@ local function advance(e,s,now)
         end
     end
     local wasAir=s.air
-    local keep=simulate(e,s,now,math.min(dt,0.08),apply)
+    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply)
+    if not ok then
+        -- Missing pose/collision bindings must not cancel the slot fallback
+        -- or the independent test movement.
+        warn("controle des os",keep)
+        s.joints=nil
+        return age<0.3
+    end
     s.residual=residual
     if s.air and not wasAir then stats.air=stats.air+1 end
     return keep
@@ -223,15 +245,29 @@ local function tick()
     local now=nowSeconds()
     if lastTime and (now<lastTime or now-lastTime>0.5) then reset() end
     lastTime=now
+    if DIAGNOSTIC and not bannerAt then bannerAt=now+0.75 end
+    if bannerAt and now>=bannerAt then
+        bannerAt=math.huge
+        notice("Fedhoria TEST "..VERSION.." | actif | PNJ : "..stats.nearby)
+        if System.GetCVar then
+            for _,name in ipairs({"wh_HitReaction_Enabled","wh_cs_HitReactions","g_hitDeathReactions_enable","g_hitDeathReactions_disableRagdoll"}) do
+                local ok,v=pcall(System.GetCVar,name)
+                log("TEST "..name.."="..(ok and tostring(v) or "inconnu"))
+            end
+        end
+    end
     if now+0.002>=nextScan then
         scan(hero,now)
         nextScan=now+0.1
+    else
+        poll(now)
     end
-    for e,s in pairs(active) do
-        local ok,keep=pcall(advance,e,s,now)
+    for id,s in pairs(active) do
+        local ok,keep=pcall(advance,id,s,now)
         if not ok then warn("simulation",keep) end
-        if not ok or not keep then active[e]=nil end
+        if not ok or not keep then active[id]=nil end
     end
+    if next(live) then return 16 end
     if next(active) then return 33 end
     return 100
 end
@@ -239,6 +275,7 @@ end
 function mod.start()
     generation=generation+1
     local session=generation
+    bannerAt=nil
     reset()
     listenHits()
     local function loop()
@@ -254,7 +291,7 @@ function mod.start()
     Script.SetTimer(50,loop)
 end
 
-log("Version 0.2.0 chargee")
+log("Version "..VERSION..(DIAGNOSTIC and " TEST" or "").." chargee")
 if System.AddCCommand then
     for key,help in pairs({status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
@@ -266,3 +303,4 @@ if UIAction and UIAction.RegisterEventSystemListener then
 end
 -- Also cover hot loading or a missing UI event. A later start invalidates this timer.
 mod.start()
+mod.loaded=true

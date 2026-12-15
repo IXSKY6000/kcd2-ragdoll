@@ -20,7 +20,7 @@ def archive(files):
     return stream.getvalue()
 
 
-def build():
+def build(diagnostic=False):
     manifest = (ROOT / "mod.manifest").read_bytes()
     info = ET.fromstring(manifest).find("info")
     name = info.findtext("modid")
@@ -28,18 +28,34 @@ def build():
     entry = f"Scripts/Mods/{name}.lua"
     source = b"\n".join(
         (ROOT / f"src/{part}.lua").read_bytes()
-        for part in ("controller", "cryengine", "runtime")
+        for part in ("controller", "cryengine", "transition", "runtime")
     )
-    pak = archive({entry: source, **patches(name)})
+    header = (
+        'if FedhoriaKCD and FedhoriaKCD.loaded then return end\n'
+        f'local VERSION = "{version}"\n'
+        f'local DIAGNOSTIC = {str(diagnostic).lower()}\n'
+    )
+    pak = archive({
+        entry: header.encode("ascii") + source,
+        f"Scripts/Systems/{name}_boot.lua": (ROOT / "src/boot.lua").read_bytes(),
+        **patches(name),
+    })
+    # Replacing a TEST installation must also replace its global CVar file.
+    config = (ROOT / "src/test.cfg").read_bytes() if diagnostic else b"g_hitDeathReactions_disableRagdoll=0\n"
+    if diagnostic:
+        manifest = manifest.replace(b" - Active Ragdolls", b" - TEST")
     package = archive({
         f"{name}/mod.manifest": manifest,
         f"{name}/Data/{name}.pak": pak,
+        f"{name}/mod.cfg": config,
     })
     DIST.mkdir(exist_ok=True)
-    path = DIST / f"Fedhoria-KCD-{version}.zip"
+    suffix = "-TEST" if diagnostic else ""
+    path = DIST / f"Fedhoria-KCD-{version}{suffix}.zip"
     path.write_bytes(package)
     return path
 
 
 if __name__ == "__main__":
     print(build())
+    print(build(diagnostic=True))
