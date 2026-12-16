@@ -1,5 +1,19 @@
--- CryEngine bridge. Resolve each character's own skeleton instead of
--- assuming that the ids or axes match a ValveBiped model.
+-- World-space measurements. Copy engine vectors, which can be reused by Lua bindings.
+local function vec(x,y,z) return {x=x, y=y, z=z} end
+local zero=vec(0,0,0)
+local function add(a,b) return vec(a.x+b.x,a.y+b.y,a.z+b.z) end
+local function sub(a,b) return vec(a.x-b.x,a.y-b.y,a.z-b.z) end
+local function mul(a,n) return vec(a.x*n,a.y*n,a.z*n) end
+local function dot(a,b) return a.x*b.x+a.y*b.y+a.z*b.z end
+local function length(a) return math.sqrt(dot(a,a)) end
+local function unit(a, fallback)
+    local n = length(a)
+    if n > 1e-5 then return mul(a,1/n) end
+    return fallback or zero
+end
+local function mix(a,b,t) return add(a,mul(sub(b,a),t)) end
+local function clamp(n,a,b) return math.max(a,math.min(b,n)) end
+
 local function vector(v)
     if type(v)=="table" and type(v.x)=="number" and type(v.y)=="number"
         and type(v.z)=="number" and dot(v,v)<1e12 then
@@ -14,227 +28,123 @@ local function optional(obj, method, ...)
     end
 end
 
-local names = {}
-local function aliases(key, words)
-    for word in string.gmatch(words,"%S+") do names[word]=key end
-end
-aliases("pelvis","pelvis hips hip")
-aliases("head","head head1")
-aliases("neck","neck neck1")
-local limbNames = {
-    hip="thigh upleg upperleg hip", knee="calf leg lowerleg shin knee",
-    ankle="foot ankle", toe="toe0 toe toes toebase",
-    shoulder="upperarm arm shoulder", elbow="forearm lowerarm elbow", hand="hand wrist palm carpus"
+-- Slot/joint names from KCD II's attachment_slot table. Inventory WUIDs
+-- are not entity IDs. Never pass them to System.GetEntity.
+local slots={
+    {hand=0,name="RightWeapon",joint="RightWeaponSlot",short="R"},
+    {hand=1,name="LeftWeapon",joint="LeftWeaponSlot",short="L"}
 }
-for key, words in pairs(limbNames) do
-    for word in string.gmatch(words,"%S+") do
-        for _,side in ipairs(sides) do
-            local short = string.lower(side)
-            local long = side == "L" and "left" or "right"
-            aliases(side..key,short..word.." "..word..short.." "..long..word.." "..word..long)
-        end
-    end
-end
-local chestPriority={spine=1,spine1=2,spine3=3,chest=4,spine2=5}
--- Retain the game's exact name and index. Prefixes and separators can vary
--- between exported skeletons. Numbered fingers are only wrist landmarks.
-local function classify(name)
-    local clean=name:lower():gsub("^.*[:|/]",""):gsub("[^a-z0-9]","")
-    clean=clean:gsub("^mixamorig",""):gsub("^def",""):gsub("^bip%d*",""):gsub("0+(%d)","%1")
-    local function match(word)
-        if chestPriority[word] then return "chest",chestPriority[word] end
-        local key=names[word]
-        if key then return key,10 end
-    end
-    local key,rank=match(clean)
-    if key then return key,rank end
-    local stripped=clean:gsub("^skeleton",""):gsub("^joint",""):gsub("^jnt",""):gsub("^bone","")
-    stripped=stripped:gsub("^bip%d*",""):gsub("phys$",""):gsub("jnt$",""):gsub("bone$","")
-    stripped=stripped:gsub("%d+$",""):gsub("^(%a+)%d+([lr])$","%1%2")
-    key,rank=match(stripped)
-    if key then return key,rank-0.5 end
-    local side=clean:match("^([lr])finger[123]0$") or clean:match("^([lr])middle0?1$")
-    if side then return side:upper().."hand",1,true end
-end
 
-local function rig(entity)
-    local joints,count,gaps,scanned={},0,0,0
-    local sample={}
-    if entity.GetBoneNameFromTable then
-        for id=0,1023 do
-            local name=optional(entity,"GetBoneNameFromTable",id)
-            if type(name)~="string" or name=="" then
-                gaps=gaps+1
-                if gaps>=2 then break end
-            else
-                scanned,gaps=scanned+1,0
-                local key,rank,proxy=classify(name)
-                if key and (not joints[key] or rank>joints[key].rank) then
-                    if not joints[key] then count=count+1 end
-                    joints[key]={name=name,id=id,rank=rank,proxy=proxy}
-                end
-                local lower=name:lower()
-                if #sample<12 and (scanned<=3 or lower:find("hand") or lower:find("arm")
-                    or lower:find("wrist") or lower:find("elbow")) then
-                    sample[#sample+1]=id.."="..name
-                end
-                if count==18 and joints.chest.rank==5 and not (joints.Lhand.proxy or joints.Rhand.proxy) then break end
-            end
-        end
-    end
-    return joints,count,scanned.." noms | "..table.concat(sample,", ")
-end
-
--- Some bindings can query a bone by name even if enumeration is missing.
--- No numeric part ID is invented. AddImpulse can locate a part by position.
-local armNames={shoulder="UpperArm",elbow="Forearm",hand="Hand"}
-local function directArms(e,s,root)
-    if not e.GetBonePos then return end
-    for _,side in ipairs(sides) do
-        for _,part in ipairs({"hand","elbow","shoulder"}) do
-            local key=side..part
-            local j=s.joints[key]
-            if not j or j.proxy or (s.unread and s.unread[key]) then
-                local word=armNames[part]
-                for _,name in ipairs({"Bip01 "..side.." "..word,"Bip01_"..side.."_"..word,
-                    side.."_"..word,word.."_"..side}) do
-                    local point=vector(optional(e,"GetBonePos",name))
-                    if point and length(sub(point,root))<3.5 and length(sub(point,root))>0.001 then
-                        if not j or j.name~=name then s.joints[key]={name=name} end
-                        break
-                    end
-                end
-            end
-        end
-    end
-end
-
-local function recoverArms(e,s,root,age,contact)
-    local landing=contact and not s.checkedLanding
-    if not landing and age<(s.retryAt or 0) then return end
-    if landing then s.checkedLanding=true end
-    s.retryAt=age+0.25
-    if s.retries and s.retries>=4 and not landing then return end
-    s.retries=(s.retries or 0)+1
-    local found,_,sample=rig(e)
-    s.boneSample=sample
-    for key,j in pairs(found) do
-        if not s.joints[key] or not s.joints[key].id or s.joints[key].proxy
-            or (s.unread and s.unread[key]) then s.joints[key]=j end
-    end
-    if not s.directTried or landing or s.retries==4 then
-        directArms(e,s,root)
-        s.directTried=true
-    end
-end
-
-local function readPose(e,s)
-    local p,spin = {},{}
-    local root = vector(e:GetWorldPos())
-    if not root then return end
-    s.unread={}
-    for key,j in pairs(s.joints) do
-        local point = vector(optional(e,"GetBonePos",j.name))
-        if point and length(sub(point,root)) < 3.5 then
-            p[key] = point
-            if key=="chest" then
-                local w = vector(optional(e,"GetBoneAngularVelocity",0,j.name))
-                if w and dot(w,w)>1e-8 then spin.chest=w end
-            end
+local function jointName(e,slot)
+    local name=optional(e,"GetAttachmentBone",0,slot.name)
+    if type(name)=="string" and name~="" then return name end
+    local fallback,gaps,enumerated=nil,0,false
+    if not e.GetBoneNameFromTable then return slot.joint end
+    for i=0,1023 do
+        local joint=optional(e,"GetBoneNameFromTable",i)
+        if type(joint)~="string" or joint=="" then
+            gaps=gaps+1
+            if gaps>=2 then break end
         else
-            s.unread[key]=true
+            gaps,enumerated=0,true
+            local key=joint:lower():gsub("[^a-z0-9]","")
+            if key:find(slot.joint:lower(),1,true) then return joint end
+            if key:match(slot.short:lower().."hand$") then fallback=joint end
         end
     end
-    local center = vector(optional(e,"GetCenterOfMassPos"))
-    if center and length(sub(center,root))>3 then center=nil end
-    local head = p.head or vector(optional(e.actor,"GetHeadPos"))
-    if head and length(sub(head,root))>3 then head=nil end
-    if not p.pelvis and p.Lhip and p.Rhip then p.pelvis=mix(p.Lhip,p.Rhip,0.5) end
-    -- Recover the trunk from the shoulders and head before using root offsets.
-    local shoulders=p.Lshoulder and p.Rshoulder and mix(p.Lshoulder,p.Rshoulder,0.5)
-    local upper=shoulders or p.neck or p.chest
-    local lower=p.pelvis or center
-    local axis
-    if upper and lower then axis=unit(sub(upper,lower))
-    elseif upper and head then axis=unit(sub(head,upper))
-    elseif lower and head then axis=unit(sub(head,lower)) end
-    if not axis or length(axis)<0.9 then axis=up end
-    p.pelvis=lower or (upper and sub(upper,mul(axis,p.chest and 0.37 or 0.51)))
-        or add(root,mul(up,0.92))
-    p.head=head or add(p.pelvis,mul(axis,0.65))
-    p.chest=p.chest or mix(p.pelvis,p.head,0.55)
-    return p,spin
-end
-
-local function probe(e,point,depth)
-    if not (Physics and Physics.RayWorldIntersection) then return nil end
-    local ok,hits = pcall(Physics.RayWorldIntersection,point,vec(0,0,-depth),1,ent_all,e.id)
-    if not ok then return nil,hits end
-    if type(hits)~="table" then return nil end
-    return hits[1] or false
-end
-
-local function contact(e,s,p)
-    local hit,err = probe(e,p.chest,1.85)
-    if err then s.probeError=err end
-    if hit==nil then return nil,false,nil end
-    local function floor(h)
-        return h and (not h.normal or h.normal.z>=0.5)
-    end
-    -- Feet, knees and hands alone do not mark the end of a fall.
-    local height=floor(hit) and hit.dist or nil
-    local touching=(height and height<0.20) or floor(probe(e,p.pelvis,0.18))
-        or floor(probe(e,p.head,s.landed and 0.24 or 0.19))
-    return floor(hit) or touching,touching,height
-end
-
-local function boneVelocity(e,s,key,fallback)
-    local j = s.joints[key]
-    local v = j and vector(optional(e,"GetBoneVelocity",0,j.name))
-    if v and dot(v,v)>1e-8 then return v end
+    if not enumerated then return slot.joint end
     return fallback
 end
 
-local function simulate(e,s,now,dt,output,push)
-    local p,spin = readPose(e,s)
-    if not p then return false end
-    local missing=not (p.Lhand and p.Rhand and p.Lelbow and p.Relbow)
-    local velocity = vector(optional(e,"GetVelocity")) or zero
-    if s.previous and dot(velocity,velocity)<1e-8 then
-        velocity=mul(sub(p.pelvis,s.previous.pelvis),1/dt)
-    end
-    velocity=boneVelocity(e,s,"pelvis",velocity)
-    local ground,impact,height = contact(e,s,p)
-    if missing then
-        local root=vector(optional(e,"GetWorldPos"))
-        local age=now-s.start
-        local landed=impact or (height and height<0.30) or s.landed
-        if root and (age>=(s.retryAt or 0) or (landed and not s.checkedLanding)) then
-            local attempts=s.retries
-            recoverArms(e,s,root,age,landed)
-            if attempts~=s.retries then
-                p,spin=readPose(e,s)
-                if not p then return false end
-                ground,impact,height=contact(e,s,p)
-            end
+-- Some render objects are exposed as entities with model-space bounds.
+-- Only use one directly associated with the selected hand or attached near
+-- the measured joint. No physicalization or changes to the attachment.
+local function heldEntity(e,item,base)
+    if type(item)=="table" and item.GetWorldPos and item.GetLocalBBox then return item end
+    local count=optional(e,"GetChildCount")
+    if type(count)~="number" or not base then return end
+    for i=0,math.min(count,12)-1 do
+        local child=optional(e,"GetChild",i)
+        if type(child)=="table" and child.class=="PlayerWeapon" then
+            local hidden=optional(child,"IsHidden")
+            local origin=vector(optional(child,"GetWorldPos"))
+            if hidden~=true and hidden~=1 and origin and length(sub(origin,base))<0.20 then return child end
         end
     end
-    local water
-    if CryAction and CryAction.GetWaterInfo then
-        local ok,level=pcall(CryAction.GetWaterInfo,p.pelvis)
-        if ok then water=level end
+end
+
+local function modelSegment(child,base)
+    if not child or not child.GetLocalBBox then return end
+    local origin=vector(optional(child,"GetWorldPos"))
+    if not origin or (base and length(sub(origin,base))>0.35) then return end
+    local ok,lo,hi=pcall(child.GetLocalBBox,child)
+    if not ok or not vector(lo) or not vector(hi) then return end
+    local axis,span,extent,other=0,0,0,0
+    for i,key in ipairs({"x","y","z"}) do
+        local size=hi[key]-lo[key]
+        if size>span then
+            other,span,axis=span,size,i-1
+            extent=math.abs(lo[key])>math.abs(hi[key]) and lo[key] or hi[key]
+        else
+            other=math.max(other,size)
+        end
     end
-    local frame = {
-        now=now, dt=dt, pos=p, spin=spin, velocity=velocity,
-        push=push,
-        wake=function()
-            if e.AwakePhysics and pcall(e.AwakePhysics,e,1) then s.wakes=(s.wakes or 0)+1 end
-            if s.joints.pelvis then
-                optional(e,"AwakeCharacterPhysics",0,s.joints.pelvis.name,1)
-            end
-        end,
-        ground=ground, height=height, contact=impact, wet=type(water)=="number" and water>p.pelvis.z
-    }
-    s.previous=p
-    return Fedh.step(s,frame,output)
+    if span<0.20 or span>2.6 or span<1.6*other or math.abs(extent)>2.1 then return end
+    local dir=vector(optional(child,"GetDirectionVector",axis))
+    if not dir or length(dir)<0.1 then return end
+    return origin,add(origin,mul(unit(dir),extent))
+end
+
+-- The model template runs along local Z. GetBoneDir alone returns local Y.
+-- GetBoneLocal projects a world direction into the joint frame. Transposing
+-- the three basis projections reconstructs any local axis in world space.
+local basis={vec(1,0,0),vec(0,1,0),vec(0,0,1)}
+local axes={"x","y","z"}
+local function jointAxis(e,joint)
+    if e.GetBoneLocal and cfg.axe~=2 then
+        local x=vector(optional(e,"GetBoneLocal",joint,basis[1]))
+        local y=vector(optional(e,"GetBoneLocal",joint,basis[2]))
+        local z=vector(optional(e,"GetBoneLocal",joint,basis[3]))
+        if x and y and z then
+            local k=axes[cfg.axe]
+            local dir=vec(x[k],y[k],z[k])
+            if math.abs(length(dir)-1)<0.05 then return dir,k end
+        end
+    end
+    return vector(optional(e,"GetBoneDir",joint)),"y"
+end
+
+local function heldSegment(e,root,slot,state,now)
+    local item=optional(e.human,"GetItemInHand",slot.hand)
+    local model=optional(e,"GetAttachmentCGF",0,slot.name)
+    local equipped=item and item~=0 and item~="" and item~="0" and item~="00000000-0000-0000-0000-000000000000"
+    if not equipped and not (type(model)=="string" and model~="") then
+        -- A positive draw state alone can stand in for the main hand only
+        -- on builds which expose no per-hand item accessor.
+        if slot.hand~=0 or e.human.GetItemInHand then return nil,"main vide" end
+    end
+    local identity=item
+    if type(item)=="table" then identity=item.id or item.guid or item.class or slot.name end
+    local token=tostring(identity).."|"..tostring(model)
+    if state.token~=token or (not state.joint and now>=(state.retry or 0)) then
+        state.joint=jointName(e,slot)
+        state.token,state.retry=token,now+1
+        state.prev=nil
+    end
+    local joint=state.joint
+    local base=joint and vector(optional(e,"GetBonePos",joint))
+    if joint and not base then state.joint,state.retry=nil,now+0.5 end
+    local child=heldEntity(e,item,base)
+    local a,b=modelSegment(child,base)
+    local source="modele"
+    if not a then
+        if not base then return nil,"position indisponible" end
+        local dir,axis=jointAxis(e,joint)
+        if not dir or length(dir)<0.1 then return nil,"direction indisponible" end
+        a=base
+        b=add(a,mul(unit(dir),cfg.longueur*(cfg.inverse==1 and -1 or 1)))
+        source="estimation "..joint.." "..axis
+    end
+    if length(sub(a,root))>3 or length(sub(a,b))<0.12 then return nil,"pose invalide" end
+    return {a=a,b=b,time=now,source=source,skip=child and child.id},source
 end

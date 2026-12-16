@@ -22,23 +22,25 @@ local function warn(context,message)
     warned[context]=true
     log(context.." : "..tostring(message))
 end
-local lastArms
+local ctx
 function mod.os()
-    log(lastArms or "Aucune chute observee")
+    notice(ctx.detail)
+    log(string.format("Objet | %s | sondes=%d | contacts=%d",ctx.detail,ctx.probes,ctx.count))
 end
-local function describeArm(s,side)
-    local p=s.previous or {}
-    for _,key in ipairs({side.."hand",side.."elbow"}) do
-        local j=s.joints[key]
-        if p[key] and j then
-            return j.name.." ("..(j.id or "position")..")"
-        end
+
+local function onContact(context,n,t,isPlayer,mode)
+    local who=isPlayer and "joueur" or "PNJ"
+    log(string.format("Contact #%d | %s | %s | impulsion demandee %.2f",context.count,who,mode,n))
+    if t>=context.nextNotice then
+        notice("Contact "..who.." | "..mode)
+        context.nextNotice=t+0.65
     end
-    return "absent"
 end
+
 local function reset()
     live,active={},{}
-    stats={scans=0,nearby=0,started=0,impulses=0,rolls=0,joints=0}
+    stats={scans=0,nearby=0,started=0}
+    ctx=newContacts()
     nextScan,lastTime=0,nil
     lastNotice=nil
     warned={}
@@ -46,10 +48,10 @@ end
 reset()
 
 function mod.status()
-    notice(string.format("PNJ %d | Chutes %d",stats.nearby,stats.started))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d os=%d impulsions=%d roulis=%d",
+    notice(string.format("PNJ %d | Chutes %d | Contacts %d",stats.nearby,stats.started,ctx.count))
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d sondes=%d | %s",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        stats.joints,stats.impulses,stats.rolls))
+        ctx.count,ctx.probes,ctx.detail))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -85,16 +87,18 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
+            ctx.holders={}
             cfg[name]=n
             log(name.."="..tostring(n))
             return
         end
     end
-    log("Utilise fed_params puis fed_set sol 1.5")
+    log("Utilise fed_params puis fed_set contact 1")
 end
 
 function mod.reset()
     if cfg.actif==0 then reset() end
+    ctx.holders={}
     defaults()
     mod.export()
 end
@@ -122,14 +126,9 @@ local function observe(e,now,fresh)
     local crossed=hp and hp<=0 and old.hp and old.hp>0 and source==old.source
     if state~="dead" and not crossed then return end
     live[id]=nil
-    local front=vector(optional(e,"GetDirectionVector")) or vec(0,1,0)
-    local s=Fedh.new(now,front)
-    s.id,s.time,s.crossed,s.source=id,now,crossed,source
-    s.residual={}
+    local s={start=now,time=now,crossed=crossed,source=source}
     active[id]=s
     stats.started=stats.started+1
-    s.number=stats.started
-    s.joints,stats.joints,s.boneSample=rig(e)
     local before=profileOf(e.actor)
     local method=transition(e,s,1)
     s.nextStage=2
@@ -142,9 +141,6 @@ local function observe(e,now,fresh)
     log(string.format("Chute #%d, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s",
         stats.started,reason,tostring(old.hp),tostring(hp),tostring(source),
         tostring(before),method))
-    log(string.format("Squelette %d os, pieds=%s, mains=%s",stats.joints,
-        tostring(s.joints.Lankle~=nil and s.joints.Rankle~=nil),
-        tostring(s.joints.Lhand~=nil and s.joints.Rhand~=nil)))
 end
 
 -- Check once on the next timer after OnHit, before the next 100 ms scan.
@@ -183,10 +179,18 @@ local function listenHits()
 end
 
 local function scan(hero,now)
-    local fresh={}
+    local fresh,bodies={},{}
+    local function inspect(e)
+        observe(e,now,fresh)
+        -- Corpses already present in a save can receive contact. Never
+        -- restart their death transition or count a lethal hit twice.
+        if cfg.contact==1 and e and e.id and not active[e.id] and not fresh[e.id] and corpse(e) then
+            bodies[e.id]=vector(optional(e,"GetCenterOfMassPos")) or vector(optional(e,"GetWorldPos"))
+        end
+    end
     local function collect(list)
         for _,e in pairs(list or {}) do
-            local ok,err=pcall(observe,e,now,fresh)
+            local ok,err=pcall(inspect,e)
             if not ok then warn("observation",err) end
         end
     end
@@ -200,6 +204,10 @@ local function scan(hero,now)
     if not next(fresh) and System.GetEntitiesInSphereByClass then
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC"))
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC_Female"))
+    end
+    ctx.bodies=bodies
+    for id,t in pairs(ctx.cooldown) do
+        if t<=now then ctx.cooldown[id]=nil end
     end
     live=fresh
     stats.nearby=0
@@ -249,91 +257,17 @@ local function advance(id,s,now)
         local profile=profileOf(e.actor) or "inconnu"
         log("profil="..profile..", vitesse verticale mesuree="..reading)
         if s.showProfile or not lastNotice or now-lastNotice>=0.15 then
-            notice("profil "..profile.." | vz "..reading.." | "..(s.mode or "attente"))
+            notice("profil "..profile.." | vz "..reading)
             lastNotice=now
         end
     end
-    if not s.joints then return age<0.3 end
-    if not e.AddImpulse then warn("impulsions","AddImpulse indisponible") end
-    -- Some articulated bodies discard impulses below 4% of their mass.
-    -- Integrate the missing impulse per endpoint, never across a pause.
-    local mass=optional(e,"GetMass")
-    s.mass=type(mass)=="number" and mass>0 and clamp(mass,35,110) or 80
-    local minimum=type(mass)=="number" and clamp(mass,0,110)*0.041 or 0
-    local residual={}
-    local function apply(key,point,impulse,channel)
-        if not e.AddImpulse then return end
-        local pending=s.residual[channel]
-        if pending and dot(pending,impulse)>0 then
-            -- Only carry the part still aligned with the current pull.
-            local direction=unit(impulse)
-            impulse=add(impulse,mul(direction,dot(pending,direction)))
-        end
-        local n=length(impulse)
-        -- One-off arm taps cannot be accumulated on the next frame.
-        if n*cfg.force<minimum and channel:sub(1,4)=="roll" then
-            residual[channel]=impulse
-        elseif n>0.015 and n<100 and vector(point) then
-            local joint=s.joints[key]
-            if request(e,"AddImpulse",joint and joint.id or -1,point,mul(impulse,1/n),math.min(n,14)*cfg.force) then
-                stats.impulses=stats.impulses+1
-            else
-                warn("impulsions","AddImpulse refuse")
-            end
-        end
-    end
-    local function push(v,w)
-        local binding="impulsions seules"
-        if request(e,"SetVelocityEx",v,w) then binding="SetVelocityEx"
-        elseif request(e,"SetVelocity",v) then binding="SetVelocity" end
-        s.turns=s.turns+1
-        log(string.format("Roulis #%d | poussee %d | %s | vz %.2f",s.number,s.turns,binding,v.z))
-    end
-    local previousMode=s.mode
-    local ok,keep=pcall(simulate,e,s,now,math.min(dt,0.08),apply,push)
-    if not ok then
-        -- Missing pose/collision bindings must not cancel the slot fallback
-        -- or the independent measurements.
-        warn("controle des os",keep)
-        s.joints=nil
-        return age<0.3
-    end
-    local arms="G="..describeArm(s,"L").." D="..describeArm(s,"R")
-    if s.reportedArms~=arms or (s.mode=="sol" and not s.groundNotice) then
-        s.reportedArms=arms
-        local count=0
-        for _ in pairs(s.joints) do count=count+1 end
-        stats.joints=count
-        lastArms="Bras #"..s.number.." | "..arms.." | "..(s.boneSample or "")
-        log(lastArms)
-    end
-    if not keep then
-        local roll=s.rollMax and string.format("%.0f deg",(s.rollMax-s.rollMin)*180/math.pi) or "inconnue"
-        log(string.format("Bilan #%d | poussees=%d | amplitude=%s | reveils=%d",
-            s.number,s.turns,roll,s.wakes or 0))
-        if s.showProfile and s.groundNotice then notice("Repos | amplitude "..roll) end
-        if not s.landed and age>=12 then notice("Sol non detecte") end
-    end
-    if s.probeError then warn("sol",s.probeError) end
-    if s.mode~=previousMode or not keep then
-        local mode=keep and s.mode or "repos"
-        log(string.format("Chute #%d | %s | %.2f s",s.number,mode,age))
-        if mode=="sol" and not s.groundNotice then
-            s.groundNotice=true
-            stats.rolls=stats.rolls+1
-            local action=cfg.roulis>0 and "roulis" or "bras"
-            notice(string.format("Sol | %s %.1f s",action,s.duration))
-            lastNotice=now
-        end
-    end
-    s.residual=residual
-    return keep
+    return age<0.25
 end
 
 local function tick()
     local hero=player or g_localActor
     if cfg.actif==0 or not hero then
-        live,active={},{}
+        live,active,ctx={},{},newContacts()
         return 400
     end
     local now=nowSeconds()
@@ -361,7 +295,8 @@ local function tick()
         if not ok then warn("simulation",keep) end
         if not ok or not keep then active[id]=nil end
     end
-    if next(live) then return 16 end
+    local tracking=contacts(ctx,hero,live,now,onContact,warn)
+    if tracking or next(live) then return 16 end
     if next(active) then return 33 end
     return 100
 end
@@ -377,7 +312,7 @@ function mod.start()
         local ok,delay=pcall(tick)
         if not ok then
             warn("boucle",delay)
-            live,active={},{}
+            live,active,ctx={},{},newContacts()
             delay=1000
         end
         Script.SetTimer(delay,loop)
@@ -387,8 +322,8 @@ end
 
 log("Version chargee")
 if System.AddCCommand then
-    pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set sol 1.5")
-    for key,help in pairs({os="Diagnostic des bras du dernier PNJ",params="Afficher tous les reglages",export="Exporter dans kcd.log",
+    pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set contact 1")
+    for key,help in pairs({os="Objet suivi et contacts",params="Afficher tous les reglages",export="Exporter dans kcd.log",
         reset="Restaurer les reglages par defaut",status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
     end

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <kcd_mod>
   <info>
-    <name>Fedhoria KCD - Active Ragdolls</name>
+    <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>CITRON - Chute libre et bref roulis au sol pour les PNJ humains à pied.</description>
+    <description>POIRE - Ragdolls natifs et contacts physiques avec les objets en main.</description>
     <author>IXSKY6000</author>
-    <version>0.8.0</version>
+    <version>0.9.0</version>
   </info>
 </kcd_mod>

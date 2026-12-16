@@ -1,11 +1,12 @@
 -- One registry for defaults, validation, help and shareable exports.
 local parameters={
     {"actif",1,0,1,"Controleur 0 non, 1 oui",true},
-    {"force",1,0.5,1.25,"Intensite generale"},
-    {"reveil",1,0,1,"Maintenir le corps actif au sol",true},
-    {"roulis",1,0,1.5,"Intensite du roulis, 0 pour couper"},
-    {"bras",1,0,1.5,"Impulsions des avant-bras, 0 pour couper"},
-    {"sol",1.1,0.5,4,"Secondes de mouvement au sol"}
+    {"contact",1,0,1,"Contacts physiques avec les corps",true},
+    {"pnj",1,0,1,"Inclure les objets tenus par les PNJ",true},
+    {"force",1,0.5,1.25,"Intensite des contacts"},
+    {"longueur",0.85,0.2,1.6,"Longueur estimee en metres si le modele est inaccessible"},
+    {"axe",3,1,3,"Axe local estime 1 X, 2 Y, 3 Z",true},
+    {"inverse",0,0,1,"Inverser le sens de l'axe estime",true}
 }
 local cfg={}
 local function defaults()

@@ -263,7 +263,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("CITRON 0.8.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("POIRE 0.9.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -366,14 +366,14 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="CITRON")
-    local label="Fedhoria CITRON 0.8.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="POIRE")
+    local label="Fedhoria POIRE 0.9.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
     assert(table.concat(game.messages," "):match("wh_HitReaction_Enabled=0"))
 end)
-check("broken physics probe does not prevent the final slot request or physics fallback",function()
+check("native transition completes without any artificial motion",function()
     local game=world()
     local e=game:npc(2)
     setHealth(e,60)
@@ -390,10 +390,10 @@ check("broken physics probe does not prevent the final slot request or physics f
     game:wait(0.6)
     assert(movement==false and slot==0)
     assert(#e.launches==0 and #e.pushes==0)
-    assert(table.concat(game.messages," "):match("raycast unavailable"))
+    assert(not table.concat(game.messages," "):match("raycast unavailable"))
     lie(e)
-    game:wait(1.3)
-    assert(#e.launches==2 and #e.pushes>0)
+    game:wait(5)
+    assert(#e.launches==0 and #e.pushes==0)
 end)
 check("console list, safe edits, export, legacy shortcuts and reset",function()
     local game=world()
@@ -402,211 +402,236 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
         setfenv(assert(loadstring(text)),game)()
     end
     game:cmd("params")
-    assert(table.concat(game.messages," "):match("fed_set.*bras=1.*sol=1.1"))
+    assert(table.concat(game.messages," "):match("fed_set.*contact=1.*longueur=0.85"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 force=1 reveil=1 roulis=1 bras=1 sol=1.1"))
-    set("reveil","0.5")
-    set("sol","9")
+    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 axe=3 inverse=0"))
+    set("pnj","0.5")
+    set("longueur","9")
     set("unknown","0")
     assert(game:cmd("export")==original)
-    set("reveil","0")
-    set("bras","1,3")
-    set("sol","4")
+    set("pnj","0")
+    set("longueur","1,3")
+    set("inverse","1")
     game:cmd("power")
-    assert(game:cmd("export"):match("force=1.25 reveil=0 roulis=1 bras=1.3.*sol=4"))
+    assert(game:cmd("export"):match("pnj=0 force=1.25 longueur=1.3 axe=3 inverse=1"))
     game:cmd("reset")
     assert(game:cmd("export")==original)
 end)
-check("arms first exposed at landing, high IDs, gaps and namespaced joints",function()
-    local game=world()
-    local e=game:npc(2)
-    local names={[1]="Bip01 Pelvis",[2]="Bip01 Spine2",[3]="Bip01 Head",
-        [301]="human:Bip01 L Wrist_01",[302]="human:Bip01 R Wrist_01",
-        [303]="human:Bip01 L Forearm",[304]="human:Bip01 R Forearm"}
-    local parts={[1]="pelvis",[2]="chest",[3]="head",[301]="Lhand",[302]="Rhand",
-        [303]="Lelbow",[304]="Relbow"}
-    local ready=false
-    function e:GetBoneNameFromTable(i)
-        if not ready and i>3 then return end
-        if i>0 and i<=304 and i~=134 then return names[i] or "unused" end
+-- Retired controllers and changes to combat collision filters must stay
+-- out of both packages, even if the corresponding engine APIs exist.
+check("query-only proxy, no velocity or combat writes",function()
+    for _,api in ipairs({"SetVelocity","SetPhysicParams","PhysicalizeAttachment","CreateHit",
+        "ServerHit","SetAttachment","SetWorldPos","SetPhysicalFlags","SpawnEntity","SetHealth"}) do
+        assert(not source:find(api,1,true),api)
     end
-    function e:GetBonePos(name)
-        for id,k in pairs(parts) do if name==names[id] and (ready or id<=3) then return self.p[k] end end
-    end
-    local actual={}
-    local impulse=e.AddImpulse
-    function e:AddImpulse(idx,...)
-        actual[idx]=true
-        impulse(self,idx,...)
-    end
-    game:wait(0.08)
-    e.dead=true
-    game:wait(1.25)
-    ready=true
-    for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
-    game:wait(0.65)
-    assert(actual[303] and actual[304] and game:cmd("os"):find("Wrist_01",1,true))
-    assert(table.concat(game.hud," "):match("Sol | roulis"))
-end)
-check("name-only wrist positions keep impulses without guessing a part ID",function()
-    local game=world()
-    local e=game:npc(2)
-    local lookup={}
-    for i=0,17 do
-        local name=e:GetBoneNameFromTable(i)
-        lookup[name]=e:GetBonePos(name)
-    end
-    e.GetBoneNameFromTable=nil
-    function e:GetBonePos(name) return lookup[name] end
-    game.PHYSICPARAM_CONSTRAINT,game.PHYSICPARAM_REMOVE_CONSTRAINT=10,11
-    local calls=0
-    function e:SetPhysicParams() calls=calls+1 end
-    game:wait(0.08)
-    e.dead=true
-    for _,pt in pairs(e.p) do pt.y,pt.z=pt.z,0.16 end
-    game:wait(0.65)
-    assert(game:cmd("os"):find("Hand (position)",1,true))
-    assert(calls==0 and #e.pushes>0)
-    assert(table.concat(game.hud," "):match("Sol | roulis"))
 end)
 
-check("free fall, first grounded wake, two opposed velocity pulses and full release",function()
-    local game=world()
-    local e=game:npc(2)
-    local pulses,wakes,pins={},0,0
-    function e:SetVelocityEx(v,w)
-        table.insert(pulses,{v=v,w=w,t=game.time,wakes=wakes})
+local function equip(e,side)
+    side=side or 0
+    e.human=e.human or {}
+    e.drawn=true
+    e.item="item-a"
+    e.base=v(-.08,0,.2)
+    e.axis=front
+    function e.human:IsWeaponDrawn() return e.drawn end
+    function e.human:GetItemInHand(hand)
+        if hand==side then return e.item end
     end
-    function e:SetPhysicParams() pins=pins+1 end
-    function e:GetMass() return 80 end
-    function e:AwakePhysics() wakes=wakes+1 end
-    game:wait(0.08)
-    e.dead=true
-    game:wait(1)
-    lie(e)
-    game.ground=false
-    game:wait(0.7)
-    game.ground=true
-    e.velocity=v(0,0,-5)
-    game:wait(0.3)
-    assert(#e.pushes==0 and #pulses==0 and wakes==0)
-    e.velocity=z
-    game:wait(1.3)
-    local a,b=pulses[1],pulses[2]
-    assert(#pulses==2 and #e.launches==0 and a.wakes>0 and b.wakes>a.wakes)
-    assert(a.v.x<0 and b.v.x>0 and a.v.z>0 and b.v.z<0)
-    assert(a.w.y<0 and b.w.y>0 and mag(a.w)<4 and mag(b.w)<4)
-    for _,x in ipairs(pulses) do
-        assert(math.abs(x.v.z)<=0.11 and mag(x.v)<0.6)
-        near(x.v.y,0)
+    local joint=(side==0 and "Right" or "Left").."WeaponSlot"
+    function e:GetAttachmentBone(slot,name)
+        if slot==0 and name.."Slot"==joint then return joint end
     end
-    near(b.t-a.t,0.55,0.04)
-    local types={}
-    for i=1,#e.pushes,2 do
-        local push,other=e.pushes[i],e.pushes[i+1]
-        assert(push.n>=3.28 and push.time-a.t<1.1)
-        near(push.n,other.n)
-        near(push.dir.x,-other.dir.x)
-        near(push.dir.y,-other.dir.y)
-        near(push.dir.z,-other.dir.z)
-        types[push.key]=(types[push.key] or 0)+1
-    end
-    assert(types.chest and types.pelvis and types.Lelbow==2 and types.Relbow==2)
-    assert(not types.Lankle and not types.Rankle and not types.Lhand and not types.Rhand and pins==0)
-    assert(game:cmd("status"):match("chutes=1 os=18"))
-    assert(table.concat(game.hud," "):find("Sol | roulis 1.1 s",1,true))
-    assert(table.concat(game.hud," "):match("Repos | amplitude"))
-    local n,awake=#e.pushes,wakes
-    game:wait(2)
-    assert(#e.pushes==n and #pulses==2 and wakes==awake)
-end)
+    function e:GetBonePos(name) if name==joint then return self.base end end
+    function e:GetBoneDir(name) if name==joint then return self.axis end end
+end
 
-check("old SetVelocity path, missing impulses and an arbitrary heading",function()
+-- Sweep across a surface at x=0, near the end of the held segment.
+local function scene(owner,side)
     local game=world()
-    local e=game:npc(2,"NPC_Female")
-    game:wait(0.08)
-    e.dead=true
-    lie(e)
-    for _,p in pairs(e.p) do p.x,p.y=-p.y,p.x end
-    function e:SetVelocityEx() return false end
-    e.AddImpulse=nil
-    game:wait(1.55)
-    assert(#e.launches==2 and e.launches[1].y*e.launches[2].y<0)
-    near(e.launches[1].x,0)
-    assert(table.concat(game.messages," "):find("poussee 2 | SetVelocity |",1,true))
-end)
-
-check("impulses alone give opposite torques with arms disabled",function()
-    local game=world()
-    local e=game:npc(2)
-    game.FedhoriaKCD.set("bras","0")
-    e.SetVelocity=nil
-    game:wait(0.08)
-    e.dead=true
-    lie(e)
-    game:wait(1.55)
-    local first,last
-    for i=1,#e.pushes,2 do
-        local a,b=e.pushes[i],e.pushes[i+1]
-        assert(a.key=="chest" or a.key=="pelvis")
-        local moment=(a.pos.x-b.pos.x)*a.dir.z*a.n
-        first=first or moment
-        last=moment
-    end
-    assert(first*last<0)
-end)
-
-check("duration limits, wake and arm-only switches",function()
-    for _,time in ipairs({0.5,1.1,4}) do
-        local game=world()
-        local e=game:npc(2)
-        game.FedhoriaKCD.set("sol",time)
-        game.FedhoriaKCD.set("roulis","0")
-        game.FedhoriaKCD.set("reveil","0")
-        local wakes=0
-        function e:AwakePhysics() wakes=wakes+1 end
-        game:wait(0.08)
-        e.dead=true
-        lie(e)
-        game:wait(time+0.4)
-        assert(#e.launches==0 and wakes==0)
-        assert(#e.pushes==(time==4 and 32 or 8))
-        for _,push in ipairs(e.pushes) do
-            assert(push.key:match("elbow") or push.key:match("shoulder"))
-            assert(push.time-e.pushes[1].time<time)
+    local body=game:npc(2)
+    body.dead=true
+    lie(body)
+    instrument(body,"ragdoll")
+    body.wakes=0
+    function body:AwakePhysics() self.wakes=self.wakes+1 end
+    local carrier=owner=="npc" and game:npc(3) or game.player
+    equip(carrier,side)
+    game.rays=0
+    game.Physics.RayWorldIntersection=function(a,d,count,mask,skip,skip2)
+        game.rays=game.rays+1
+        game.skip,game.skip2=skip,skip2
+        game.count,game.mask=count,mask
+        if d.x>0 and a.x<=0 and a.x+d.x>=0 and a.y>=0.68 and a.y<=.91 then
+            local pt=v(0,a.y,a.z)
+            return {{pos=pt,normal=v(-1,0,0),entity=body,partid=1}}
         end
-        assert(table.concat(game.messages," "):find(" | repos | ",1,true))
+        if game.wall and d.y>0.1 then return {{dist=0.04,normal=v(0,-1,0)}} end
+        return {}
+    end
+    return game,carrier,body
+end
+
+check("rest is passive, one local push on a confirmed contact with an old body",function()
+    local g,e,b=scene()
+    g:wait(.4)
+    assert(#b.pushes==0 and b.wakes==0 and g.rays==0)
+    e.base.x=0.02
+    g:wait(.05)
+    assert(#b.pushes==1 and b.wakes==1 and b.requests+b.stops==0)
+    local p=b.pushes[1]
+    near(p.dir.x,1)
+    near(p.pos.x,.008)
+    assert(p.key=="chest" and p.n<=9 and p.n>3.2)
+    assert(g.mask==287 and g.count==1 and g.skip==1)
+    assert(table.concat(g.hud," "):match("Contact joueur"))
+    assert(g:cmd("os"):find("RightWeaponSlot"))
+    g:wait(1)
+    assert(#b.launches==0 and #b.pushes==1 and b.wakes==1)
+    assert(g:cmd("status"):match("chutes=0 contacts=1"))
+    e.base.x=-.04
+    g:wait(.03)
+    e.base.x=.04
+    g:wait(.03)
+    assert(#b.pushes==2)
+end)
+
+check("NPC secondary slot and player-only setting",function()
+    local g,e,b=scene("npc",1)
+    g:wait(.1)
+    e.base.x=.06
+    g:wait(.2)
+    assert(#b.pushes==1 and g.skip==3)
+    assert(table.concat(g.hud," "):match("Contact PNJ.*LeftWeaponSlot"))
+    g.FedhoriaKCD.set("pnj","0")
+    e.base.x=-.04
+    g:wait(.2)
+    e.base.x=.04
+    g:wait(.2)
+    assert(#b.pushes==1)
+end)
+
+check("a wall between the holder and the contact masks the sweep",function()
+    local g,e,b=scene()
+    g.wall=true
+    g:wait(.1)
+    e.base.x=.04
+    g:wait(.12)
+    assert(g.rays>0 and #b.pushes==0 and b.wakes==0)
+end)
+
+check("a living, revived, unconscious or absent target never receives a push",function()
+    for i=1,6 do
+        local g,e,b=scene()
+        g:wait(.09)
+        if i==1 then b.dead=false
+        elseif i==2 then b.out=true
+        elseif i==3 then g.entities[b.id]=nil
+        elseif i==4 then b.profile="alive"
+        elseif i==5 then setHealth(b,12)
+        else b.horse=true end
+        e.base.x=.03
+        g:wait(.04)
+        assert(g.rays>0 and b.wakes==0 and #b.pushes==0)
     end
 end)
 
-check("missed ground contact never queues a burst or restarts the clock",function()
-    local game=world()
-    local e=game:npc(2)
-    game:wait(0.08)
-    e.dead=true
-    lie(e)
-    game:wait(0.4)
-    assert(#e.launches==1)
-    local n=#e.pushes
-    game.ground=false
-    game:wait(1.3)
-    game.ground=true
-    game:wait(1.3)
-    assert(#e.launches==1 and #e.pushes==n)
+check("no contact from a draw, swap, teleport, disabled probe or interrupted save",function()
+    for i=1,7 do
+        local g,e,b=scene()
+        g:wait(.09)
+        if i==1 then e.drawn=false
+        elseif i==2 then e.item="other"
+        elseif i==3 then e.base.x=1.2
+        elseif i==4 then g.FedhoriaKCD.set("contact","0")
+        elseif i==5 then g.restart()
+        elseif i==6 then e.item=nil
+        else g.Physics=nil end
+        if i~=3 then e.base.x=.03 end
+        g:wait(.18)
+        e.drawn=true
+        g:wait(.2)
+        assert(b.wakes==0 and #b.pushes==0)
+    end
 end)
 
-check("water, revival and disappearing neighbours cannot create late pulses",function()
-    local game=world()
-    local a,b,c=game:npc(2),game:npc(3),game:npc(4)
-    game.CryAction={GetWaterInfo=function(p) return p.x>0.5 and 1 or -1 end}
-    game:wait(0.08)
-    for _,e in ipairs({a,b,c}) do e.dead=true lie(e) end
-    a.p.pelvis.x=1
-    game:wait(0.4)
+check("visible model bounds override the estimated length and skip the held entity",function()
+    local g,e,b=scene()
+    local obj={class="PlayerWeapon",id=8}
+    function obj:GetWorldPos() return e.base end
+    function obj:GetLocalBBox() return v(-.05,-.05,-.1),v(.05,.05,.80) end
+    function obj:GetDirectionVector(i) if i==2 then return front end end
+    function e:GetChildCount() return 1 end
+    function e:GetChild(i) if i==0 then return obj end end
+    g.FedhoriaKCD.set("longueur",".25")
+    g:wait(.1)
+    e.base.x=.05
+    g:wait(.1)
+    assert(#b.pushes==1 and g.skip2==8 and g:cmd("os"):match("modele"))
+end)
+
+check("normal velocity, retreat and missing part ID on direct segment",function()
+    local g,e,b=scene()
+    g.Physics.RayWorldIntersection=function(a,d)
+        if d.y>.6 then return {{entityId=b.id,dist=.58,normal=v(0,-1,0)}} end
+        return {}
+    end
+    g:wait(.1)
+    e.base.y=-.04
+    g:wait(.05)
+    assert(#b.pushes==0)
+    b.velocity=v(0,5,0)
+    e.base.y=0
+    g:wait(.05)
+    assert(#b.pushes==0)
+    b.velocity=z
+    e.base.y=.045
+    g:wait(.05)
+    assert(#b.pushes==1 and b.pushes[1].key=="auto")
+    near(b.pushes[1].dir.y,1)
+end)
+
+check("contact can be switched off independently of the zero-HP transition",function()
+    local g,e,b=scene()
+    g.FedhoriaKCD.set("contact","0")
+    local other=g:npc(5)
+    instrument(other,"alive")
+    setHealth(other,10)
+    g:wait(.1)
+    other.hp=0
+    e.base.x=.03
+    g:wait(.45)
+    assert(other.stops==1 and other.requests==1 and #other.pushes==0)
+    assert(#b.pushes==0 and g.rays==0)
+end)
+
+check("a lethal hit never generates an extra contact during the transition",function()
+    local g,e,b=scene()
     b.dead=false
-    game.entities[4]=nil
-    game:wait(1.6)
-    assert(#a.launches==0 and #a.pushes==0 and #b.launches==1 and #c.launches==1)
+    b.profile="alive"
+    g:wait(.1)
+    b.dead=true
+    g:wait(.13)
+    e.base.x=.04
+    g:wait(.25)
+    assert(#b.pushes==0 and b.requests==1)
+    g:wait(.18)
+    e.base.x=-.06
+    g:wait(.15)
+    e.base.x=.03
+    g:wait(.15)
+    assert(#b.pushes==1 and b.requests==1)
+end)
+
+check("local Z is recovered from the joint basis even when local Y points vertically",function()
+    local g,e,b=scene()
+    e.axis=v(0,0,-1)
+    function e:GetBoneLocal(joint,q)
+        return v(q.x,-q.z,q.y)
+    end
+    g:wait(.1)
+    e.base.x=.04
+    g:wait(.05)
+    assert(#b.pushes==1 and g:cmd("os"):find("RightWeaponSlot z",1,true))
 end)
 
 print(total.." tests passed")
