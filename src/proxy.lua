@@ -1,13 +1,6 @@
--- Only the independent GeomEntity receives physics writes. No attachment
--- to the actor: CryPhysics can merge a child into its parent's rigid body.
+-- One query-only GeomEntity per held object. Its geometry stays out of
+-- both directions of native collisions, including in diagnostic mode.
 local serial=0
-local function cross(a,b)
-    return vec(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)
-end
-local function limit(v,max)
-    local n=length(v)
-    return n>max and mul(v,max/n) or v
-end
 
 local function owned(p)
     local e=System.GetEntity(p.id)
@@ -28,18 +21,17 @@ local function must(e,method,...)
     if not request(e,method,...) then error(method.." indisponible ou refuse",0) end
 end
 
--- CryPhysics geom_colltype_solid. Allow contact from either direction,
--- including sleeping and articulated bodies. Keep ray and blast tests out.
+-- CheckCollisions supplies its own explicit type mask for the OTHER body.
 local solid=0x0FFF-(geom_colltype_explosion or 4)
-local function collisionGate(p,e,enabled)
-    if p.enabled==enabled then return end
-    local mask=enabled and solid or 0
+local function makePassive(e)
     must(e,"SetPhysicParams",PHYSICPARAM_PART_FLAGS,{
-        flags_mask=0xFFFF,flags=mask,
-        flags_collider_mask=0xFFFF,flags_collider=mask
+        flags_mask=0xFFFF,flags=0,flags_collider_mask=0xFFFF,flags_collider=0
     })
-    if enabled then request(e,"AwakePhysics",1) end
-    p.enabled=enabled
+    -- geom_no_coll_response, separate to preserve bit precision in Lua.
+    must(e,"SetPhysicParams",PHYSICPARAM_PART_FLAGS,{flags_mask=0x1000000,flags=0x1000000})
+    must(e,"SetPhysicParams",PHYSICPARAM_COLLISION_CLASS,{
+        collisionClassUNSET=-1,collisionClass=0,collisionClassIgnore=-1
+    })
 end
 
 local primitives={"objects/default/primitive_sphere.cgf","objects/default/primitive_box.cgf"}
@@ -51,7 +43,6 @@ end
 local function createProxy(state,seg,now)
     if not (System.SpawnEntity and System.RemoveEntity and PE_RIGID
         and PHYSICPARAM_PART_FLAGS and PHYSICPARAM_COLLISION_CLASS and PHYSICPARAM_SIMULATION
-        and (cfg.tout==1 or gcc_player_all)
         and ENTITY_FLAG_NO_SAVE and ENTITY_FLAG_CLIENT_ONLY) then
         error("API physique incomplete",0)
     end
@@ -72,7 +63,7 @@ local function createProxy(state,seg,now)
         pcall(System.RemoveEntity,e.id)
         error("nom GeomEntity invalide",0)
     end
-    if not (e.SetVelocityEx and e.GetDirectionVector and e.GetVolume) then
+    if not (e.SetPos and e.GetDirectionVector and e.GetVolume) then
         error("API de contact absente",0)
     end
     must(e,"SetFlags",ENTITY_FLAG_NO_SAVE,0)
@@ -93,27 +84,18 @@ local function createProxy(state,seg,now)
     local scale=2*radius/diameter
     local offset=mul(mix(lo,hi,0.5),scale)
     local steps=math.ceil((span-2*radius)/(1.65*radius))
-    p.parts=steps+1
+    p.parts,p.radius,p.offsets=steps+1,radius,{}
+    p.latched={}
     for i=0,steps do
         if i>0 then loadPart(e,i,path) end
         must(e,"SetSlotScale",i,scale)
-        must(e,"SetSlotPos",i,sub(vec(0,(i/steps-0.5)*(span-2*radius),0),offset))
+        p.offsets[i]=(i/steps-0.5)*(span-2*radius)
+        must(e,"SetSlotPos",i,sub(vec(0,p.offsets[i],0),offset))
         must(e,"DrawSlot",i,cfg.visible)
     end
     must(e,"Physicalize",-1,PE_RIGID,{mass=3/p.parts,density=-1,
         flags=(pef_ignore_areas or 0)+(pef_never_affect_triggers or 0)})
-    collisionGate(p,e,false)
-    -- Clear geom_no_coll_response separately. Combining bit 24 and bit 0
-    -- would lose the low bit on script bridges that pass numbers as floats.
-    must(e,"SetPhysicParams",PHYSICPARAM_PART_FLAGS,{flags_mask=0x1000000,flags=0})
-    -- Avoid inheriting gcc_rigid or excluding gcc_ai on the temporary body.
-    -- NPCs can retain those classes after death. Clear both masks explicitly
-    -- since SetPhysicParams otherwise only ORs new bits into each mask.
-    local ignore=cfg.tout==1 and 0 or gcc_player_all+(gcc_player_type or 0)+(collision_class_terrain or 0)
-    must(e,"SetPhysicParams",PHYSICPARAM_COLLISION_CLASS,{
-        collisionClassUNSET=-1,collisionClassIgnoreUNSET=-1,
-        collisionClass=0,collisionClassIgnore=ignore
-    })
+    makePassive(e)
     must(e,"SetPhysicParams",PHYSICPARAM_SIMULATION,{
         gravity=zero,freefall_gravity=zero,mass=3,damping=1.5,freefall_damping=1.5,
         max_time_step=0.01,sleep_speed=0.01
@@ -136,29 +118,17 @@ local function verifyShape(p,e,now)
     return false
 end
 
--- Normal motion stays velocity driven. If a rapid animation outruns the
--- proxy, disarm it before realigning the existing temporary GeomEntity.
-local function follow(p,e,seg,dt)
+-- All slot pivots were offset at creation so their *centres* are exactly
+-- on local Y. Read the actual world transform used by the query. This
+-- includes angular motion even if the midpoint is completely stationary.
+local function follow(p,e,seg)
+    must(e,"SetDirectionVector",unit(sub(seg.b,seg.a)))
+    must(e,"SetPos",mix(seg.a,seg.b,0.5))
     local pos=vector(optional(e,"GetWorldPos"))
     local axis=vector(optional(e,"GetDirectionVector",1))
     if not pos or not axis or length(axis)<0.1 then error("pose physique absente",0) end
-    local delta=sub(mix(seg.a,seg.b,0.5),pos)
-    local current,target=unit(axis),unit(sub(seg.b,seg.a))
-    local angle=math.acos(clamp(dot(current,target),-1,1))
-    local catchup=length(delta)>0.30 or angle>1.05 or dt>0.12
-    if catchup then
-        collisionGate(p,e,false)
-        p.clear=false
-        must(e,"SetVelocityEx",zero,zero)
-        must(e,"SetDirectionVector",target)
-        if request(e,"SetPos",mix(seg.a,seg.b,0.5)) then return false end
-        -- Without SetPos the center still follows at bounded speed.
-        angle=0
-    end
-    local gain=math.min(1/math.max(dt,0.01),40*cfg.force)
-    local velocity=limit(mul(delta,gain),3.2)
-    local spin=mul(unit(cross(current,target)),math.min(9,angle*gain))
-    if length(velocity)+length(spin)>0.01 then request(e,"AwakePhysics",1) end
-    must(e,"SetVelocityEx",velocity,spin)
-    return not catchup
+    axis=unit(axis)
+    local centers={}
+    for i=0,p.parts-1 do centers[i]=add(pos,mul(axis,p.offsets[i])) end
+    return centers
 end

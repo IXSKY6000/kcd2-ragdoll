@@ -111,10 +111,11 @@ local function world()
         function e:GetBoneVelocity(slot,name) return self.velocity end
         function e:GetBoneAngularVelocity(slot,name) return z end
         function e:AddImpulse(part,pos,dir,n)
-            assert((self.dead or self.hp==0) and not self.horse and (not self.out or self.hp==0))
+            assert((self.dead or self.hp==0 or self.out or self.profile=="Sleep" or self.profile=="RagDoll"
+                or self.class=="DeadBody") and not self.horse)
             near(mag(dir),1)
-            assert(n>0 and n<=17.5 and mag(pos)<4)
-            self.pushes[#self.pushes+1]={key=keys[part+1] or "auto",n=n,dir=dir,time=w.time,pos=pos}
+            assert(n>0 and n<=35 and mag(pos)>0)
+            self.pushes[#self.pushes+1]={part=part,key=keys[part+1] or "auto",n=n,dir=dir,time=w.time,pos=pos}
         end
         return e
     end
@@ -264,7 +265,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("ABRICOT 0.14.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("COCO 0.15.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==0 and game:cmd("status"):match("chutes=1 "))
@@ -367,8 +368,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="ABRICOT")
-    local label="Fedhoria ABRICOT 0.14.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="COCO")
+    local label="Fedhoria COCO 0.15.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -405,7 +406,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     game:cmd("params")
     assert(table.concat(game.messages," "):match("fed_set.*contact=1.*longueur=0.85"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=1 axe=3 inverse=0 mort=1 tout=0 passage=1"))
+    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=1 axe=3 inverse=0 mort=1 tout=0"))
     set("pnj","0.5")
     set("longueur","9")
     set("unknown","0")
@@ -463,23 +464,26 @@ local function scene(owner,side)
         return game.entities
     end
     installPhysics(game)
-    function game:overlapBody() self.hits={{collider=body}} end
+    game.Physics.RayWorldIntersection=function() return {} end
+    function game:overlapBody(slot,part,point)
+        self.hits={{collider=body,partid0=slot or 5,partid1=part or 3,center=point}}
+    end
     return game,carrier,body,obj
 end
 
-check("no impulses, ray simulation, attachment changes or damage writes",function()
-    for _,api in ipairs({"AddImpulse","RayWorldIntersection","PhysicalizeAttachment","CreateHit",
+check("no forced velocities, solver overrides, attachment changes or damage writes",function()
+    for _,api in ipairs({"SetVelocity","SetCVar","WeaponSolver","PhysicalizeAttachment","CreateHit",
         "ServerHit","SetAttachment","SetWorldPos","AttachChild","SetHealth",
         "SetPhysicalizationProfile","SetMovementControlledByAnimation","RagDollize"}) do
         assert(not source:find(api,1,true),api)
     end
 end)
 
-check("one independent rigid body follows a moving, rotating held entity",function()
+check("non-colliding sensors follow a moving, rotating held entity",function()
     local g,e,b=scene()
     g:wait(.11)
     local p=assert(g.proxy)
-    assert(p.gate==0 and p.nosave and p.gravity and p.solid and p.filter==3073 and p.queryMask==30)
+    assert(p.gate==0 and p.nosave and p.gravity and p.passive and p.filter==-1 and p.queryMask==30)
     near(p.mass,3)
     near(p.pos.x,-.08)
     near(p.pos.y,.425)
@@ -495,40 +499,10 @@ check("one independent rigid body follows a moving, rotating held entity",functi
     e.base.x=.02
     e.axis=v(0,.98,.2)
     g:wait(.05)
-    assert(p.velocity.x>0 and mag(p.velocity)<=3.21 and p.spin.x>0 and mag(p.spin)<=9.01)
-    assert(g.spawns==1 and p.gate==0 and p.awake)
+    near(p.pos.x,.02)
+    near(p.axis.z,.2/math.sqrt(.98^2+.2^2))
+    assert(g.spawns==1 and p.gate==0 and p.passive)
     assert(b.wakes==0 and #b.pushes==0 and #b.launches==0)
-end)
-
-check("only a verified overlap opens the proxy mask, with no ragdoll writes",function()
-    local g,e,b=scene()
-    g:wait(.12)
-    g:overlapBody()
-    g:wait(.35)
-    assert(g.proxy.gate==4091 and g.proxy.changes==2)
-    assert(g:cmd("status"):match("contacts=1 "))
-    assert(table.concat(g.hud," "):match("Intersection joueur"))
-    g.hits={}
-    g:wait(.04)
-    assert(g.proxy.gate==0 and g.proxy.changes==3)
-    assert(#b.pushes==0 and #b.launches==0 and b.wakes==0 and b.stops==0)
-end)
-
-check("other living entities, unknown identities and carried bodies veto physical contact",function()
-    for i=1,7 do
-        local g,e,b=scene()
-        g:wait(.09)
-        g:overlapBody()
-        if i==1 then g.hits[2]={collider=g:npc(4)}
-        elseif i==2 then g.hits[2]={}
-        elseif i==3 then b.dead,b.profile=false,"alive"
-        elseif i==4 then function b:GetParent() return e end
-        elseif i==5 then function b.actor:GetLinkedEntity() return e end
-        elseif i==6 then function b:IsHidden() return true end
-        else g.entities[b.id]=nil end
-        g:wait(.04)
-        assert(g.proxy.gate==0 and g:cmd("status"):match("contacts=0 "))
-    end
 end)
 
 check("no leftover physics on holster, toggle, disabled contact, game load or owner death",function()
@@ -579,11 +553,12 @@ check("NPC second hand and option to limit to the player",function()
     local g,e,b=scene("npc",1)
     g:wait(.11)
     g:overlapBody()
+    e.base.x=e.base.x+.032
     g:wait(.15)
-    assert(g.proxy.gate==4091 and table.concat(g.messages," "):match("PNJ.*PickableItem modele"))
+    assert(g.proxy.gate==0 and table.concat(g.messages," "):match("Poussee PNJ"))
     g.FedhoriaKCD.set("pnj","0")
     g:wait(.25)
-    assert(g.spawns==1 and g.removed==1 and #b.pushes==0)
+    assert(g.spawns==1 and g.removed==1 and #b.pushes==1)
 end)
 
 check("missing geometry or filter failure cleans up and backs off",function()
@@ -617,38 +592,6 @@ check("model length takes priority over estimates",function()
     g:wait(.1)
     near(g.proxy.pos.y,.40)
     assert(g:cmd("os"):match("modele"))
-end)
-
-check("a clear tracking shape can contact an immediate fall without a second approach",function()
-    local g,e,b=scene()
-    b.dead=false
-    b.profile="alive"
-    g:wait(.1)
-    local p=assert(g.proxy)
-    g:overlapBody()
-    b.dead=true
-    g:wait(.19)
-    assert(g.spawns==1 and b.requests==0 and p.gate==4091)
-    g:wait(.35)
-    assert(g.proxy==p and g.spawns==1 and b.requests==0 and #b.pushes==0)
-    assert(p.gate==4091 and g:cmd("os"):find("contact mort"))
-    g.hits={}
-    g:wait(.04)
-    g:overlapBody()
-    g:wait(.04)
-    assert(p.gate==4091)
-end)
-
-check("an initial overlap cannot kick a body on equip, reload or reconfiguration",function()
-    local g=scene()
-    g:overlapBody()
-    g:wait(.25)
-    assert(g.proxy.gate==0 and g:cmd("os"):find("ecarter",1,true))
-    g.hits={}
-    g:wait(.04)
-    g:overlapBody()
-    g:wait(.04)
-    assert(g.proxy.gate==4091)
 end)
 
 check("another stock primitive is tried when the sphere is missing",function()
@@ -749,87 +692,11 @@ check("continuous shapes in an empty scene and in live combat, including NPCs",f
         for i=1,20 do
             e.base.x=e.base.x+.001
             g:wait(.03)
-            assert(p.velocity.x>0 and p.gate==0 and g.proxy==p and not p.destroyed)
+            assert(math.abs(p.pos.x-e.base.x)<1e-6 and p.gate==0 and g.proxy==p and not p.destroyed)
         end
-        assert(g.removed==0 and g:cmd("status"):match("contacts=0 tests=%d+ formes=1 actives=0"))
+        assert(g.removed==0 and g:cmd("status"):match("contacts=0 tests=%d+ formes=1 poussees=0"))
         assert(#live.pushes==0 and #live.launches==0)
     end
-end)
-
-check("losing the final ragdoll only disables the response",function()
-    local g,e,b=scene()
-    g:wait(.12)
-    local p=assert(g.proxy)
-    g:overlapBody()
-    g:wait(.05)
-    assert(p.gate==4091)
-    g.entities[b.id]=nil
-    g:wait(.18)
-    assert(p.gate==0 and g.spawns==1 and g.removed==0 and g:cmd("os"):find("filtre absent"))
-    g.entities[b.id]=b
-    g:wait(.2)
-    assert(p.gate==4091 and g:cmd("os"):find("contact mort"))
-    g.hits={}
-    g:wait(.04)
-    g:overlapBody()
-    g:wait(.04)
-    assert(p.gate==4091 and g.spawns==1)
-end)
-
-check("reversing direction during contact repositions the same passive shape",function()
-    local g,e,b=scene()
-    g:wait(.12)
-    local p=g.proxy
-    g:overlapBody()
-    g:wait(.04)
-    assert(p.gate==4091)
-    e.axis=v(0,-1,0)
-    g:wait(.04)
-    near(p.pos.y,-.425)
-    near(p.axis.y,-1)
-    assert(p.realignments==1 and p.gate==0 and g.spawns==1 and g.removed==0)
-    e.base.x=e.base.x+.65
-    g:wait(.06)
-    near(p.pos.x,e.base.x)
-    assert(p.realignments==2 and p.gate==0 and g.spawns==1)
-    assert(#b.launches==0 and #b.pushes==0 and b.wakes==0)
-end)
-
-check("living, attached or unknown colliders close an open gate",function()
-    for _,cause in ipairs({"living","unknown","conscious","ambiguous"}) do
-        local g,e,b=scene()
-        g:wait(.12)
-        local p=g.proxy
-        g:overlapBody()
-        g:wait(.04)
-        assert(p.gate==4091)
-        if cause=="living" then g.hits[2]={collider=g:npc(9)}
-        elseif cause=="unknown" then function b:GetParent() return e end
-        elseif cause=="conscious" then b.dead,b.profile=false,"alive"
-        else g.hits[2]={} end
-        g:wait(.04)
-        assert(p.gate==0 and not p.destroyed and g.spawns==1,cause)
-    end
-end)
-
-check("failed collision queries leave the shape visible and passive",function()
-    local g,e,b=scene()
-    g:wait(.12)
-    local p=g.proxy
-    g:overlapBody()
-    g:wait(.04)
-    assert(p.gate==4091)
-    g.badQuery=true
-    g:wait(.23)
-    assert(p.gate==0 and not p.destroyed and g:cmd("os"):find("test indisponible"))
-    g.badQuery=false
-    g:wait(.08)
-    assert(p.gate==0)
-    g.hits={}
-    g:wait(.04)
-    g:overlapBody()
-    g:wait(.04)
-    assert(p.gate==4091 and g.spawns==1)
 end)
 
 check("short model or draw interruptions bridge passively and expire",function()
@@ -846,11 +713,11 @@ check("short model or draw interruptions bridge passively and expire",function()
         local p=g.proxy
         g:overlapBody()
         g:wait(.04)
-        assert(p.gate==4091)
+        assert(p.gate==0)
         mask(true)
         e.base.x=e.base.x+.05
         g:wait(.08)
-        assert(p.gate==0 and p.velocity.x>0 and g:cmd("os"):find("suivi temporaire"),why)
+        assert(p.gate==0 and math.abs(p.pos.x-e.base.x)<1e-6 and g:cmd("os"):find("suivi temporaire"),why)
         mask(false)
         g.hits={}
         g:wait(.15)
@@ -922,7 +789,7 @@ check("carrying drops all shapes immediately and putting down never replays deat
         g:overlapBody()
         g:wait(.04)
         local old=g.proxy
-        assert(old.gate==4091)
+        assert(old.gate==0)
         local carry=true
         e.actor={IsCarryingCorpse=function() return carry end}
         g:wait(.04)
@@ -957,49 +824,13 @@ check("new and saved ragdolls, KO, missing profiles, DeadBody and multiple bodie
         if kind=="multiple" then
             local ko=g:npc(5)
             ko.out=true
-            g.hits[4]={collider=ko}
+            g.hits[4]={collider=ko,partid0=1,partid1=9}
         end
+        e.base.x=e.base.x+.032
         g:wait(.05)
-        assert(g.proxy.gate==4091 and g.proxy.surface==4091 and g.proxy.awake,kind)
-        assert(g:cmd("status"):find("actives=1 tout=0",1,true))
-        assert(b.stops+b.requests+b.direct+b.wakes==0 and #b.pushes==0)
-    end
-end)
-
-check("entities-only collision reports can identify a body absent from the area scan",function()
-    local g,e,b,obj=scene()
-    function g.System.GetEntitiesInSphere() return {obj} end
-    function g.System.GetEntitiesInSphereByClass() return {} end
-    g:wait(.12)
-    g.overlap=function() return {entities={b}} end
-    g:wait(.06)
-    assert(g.proxy.gate==4091 and g:cmd("os"):find("contact mort"))
-end)
-
-check("fed_tout enables both directions with no body and even without CheckCollisions",function()
-    for _,cause in ipairs({"missing","error","empty","terrain","living","crate"}) do
-        local g,e,b=scene()
-        g.entities[b.id]=nil
-        g:wait(.12)
-        local old=g.proxy
-        assert(g:cmd("tout"):match("TOUT"))
-        assert(old.destroyed)
-        g:wait(.032)
-        local p=g.proxy
-        if cause=="missing" then p.CheckCollisions=nil
-        elseif cause=="error" then g.badQuery=true
-        elseif cause=="terrain" then g.hits={{}}
-        elseif cause=="living" then g.hits={{collider=g:npc(6)}}
-        elseif cause=="crate" then g.hits={{collider={id=7,class="BasicEntity"}}} end
-        g:wait(.08)
-        assert(p.filter==0 and p.gate==4091 and p.surface==4091 and p.queryMask==287,cause)
-        assert(g:cmd("status"):find("actives=1 tout=1",1,true))
-        if cause=="empty" then assert(g:cmd("os"):find("TOUT libre"))
-        elseif cause=="missing" or cause=="error" then assert(g:cmd("os"):find("TOUT sans sonde"))
-        else assert(g:cmd("os"):find("TOUT intersection")) end
-        assert(g:cmd("tout"):find("CORPS") and p.destroyed)
-        g:wait(.12)
-        assert(g.proxy.filter==3073 and g.proxy.gate==0 and g:cmd("export"):find("tout=0"))
+        assert(g.proxy.gate==0 and g.proxy.surface==0 and g.proxy.passive,kind)
+        assert(b.stops+b.requests+b.direct==0 and b.wakes==1 and #b.pushes==1,kind)
+        if kind=="multiple" then assert(#g.entities[5].pushes==1) end
     end
 end)
 
@@ -1010,234 +841,271 @@ check("diagnostic mode clears on gameplay load and reset, also works from contac
         g:cmd("tout")
         g:wait(.12)
         local p=g.proxy
-        assert(p.gate==4091 and g:cmd("export"):find("tout=1"))
+        assert(p.gate==0 and g:cmd("export"):find("tout=1"))
         if action=="load" then g.restart() else g:cmd("reset") end
         g:wait(.15)
         assert(p.destroyed and g.proxy.gate==0 and g:cmd("export"):find("tout=0"))
     end
 end)
 
-local filters={
-    "wh_cs_WeaponProcSolverNearColDistVisualFilter",
-    "wh_cs_WeaponSolverNearColDistVisualFilter",
-    "wh_cs_WeaponSolverForceRecoilIntensityPos",
-    "wh_cs_WeaponSolverForceRecoilIntensityRot"
-}
-local function visualGame(owner)
-    local g,e,b,obj=scene(owner)
-    local values,initial,writes={},{},{}
-    for i,name in ipairs(filters) do
-        initial[name]=i<=2 and i*.125 or -1
-        values[name]=initial[name]
-    end
-    function g.System.GetCVar(key)
-        local n=values[key]
-        if n~=nil then return tostring(n) end
-    end
-    function g.System.SetCVar(key,n)
-        assert(initial[key]~=nil,"non-visual write")
-        writes[#writes+1]={key=key,n=n}
-        values[key]=n
-    end
-    function g:expectVisual(on)
-        for i,k in ipairs(filters) do
-            local wanted=on and (i<=2 and 3 or 0) or initial[k]
-            assert(values[k]==wanted,k.."="..tostring(values[k]))
-        end
-    end
-    g.values,g.writes=values,writes
-    return g,e,b,obj
-end
-
-check("fatal signal before callback or on delayed zero, without edits to damage or pose",function()
-    for _,when in ipairs({"before","after","late"}) do
-        local g,e,b=visualGame()
-        b.dead,b.profile=false,"alive"
-        setHealth(b,30)
-        g:wait(.12)
-        local hit={target=b,shooterId=e.id,damage=20}
-        if when=="before" then b.dead=true end
-        local result,victim=g.SinglePlayer.Client:OnHit(hit)
-        assert(result=="chain" and victim==b and g.called==1 and hit.damage==20)
-        if when~="before" then
-            g:expectVisual(false)
-            if when=="late" then g:wait(.04) end
-            b.hp=0
-            g:wait(.019)
-        end
-        g:expectVisual(true)
-        assert(g:cmd("passage"):find("fatal | 4/4",1,true))
-        g:wait(.24)
-        g:expectVisual(false)
-        assert(#g.writes==8 and b.requests+b.direct==0 and #b.pushes==0)
-    end
-end)
-
-check("post-callback fatal event is handled synchronously and preserves all returns",function()
-    local g,e,b=visualGame()
-    b.dead,b.profile=false,"alive"
-    setHealth(b,30)
-    g.SinglePlayer.Client={OnHit=function(self,hit,x) b.hp=0 return nil,x,nil,hit.target end}
-    g.restart()
+check("one local impulse at the reported surface with direction and strength from translation",function()
+    local g,e,b=scene()
     g:wait(.12)
-    local a,n,c,d=g.SinglePlayer.Client:OnHit({target=b,shooter=e},42)
-    assert(a==nil and n==42 and c==nil and d==b)
-    g:expectVisual(true)
-    assert(g:cmd("passage"):find("fatal",1,true))
+    local point=v(-.043,.39,.214)
+    g:overlapBody(5,27,point)
+    e.base=v(-.048,0,.224)
+    g:wait(.02)
+    local push=assert(b.pushes[1])
+    assert(push.part==27 and b.wakes==1 and g.proxy.gate==0)
+    near(push.dir.x,.8)
+    near(push.dir.z,.6)
+    near(push.n,6.25)
+    near(push.pos.x,point.x)
+    near(push.pos.y,point.y)
+    near(push.pos.z,point.z)
+    assert(g:cmd("os"):find("boule 6/12"))
+    assert(g:cmd("status"):find("poussees=1"))
+    assert(table.concat(g.hud," "):find("Poussee joueur"))
 end)
 
-check("no global changes from normal hits, other attackers, old events or distant deaths",function()
-    for _,why in ipairs({"survives","unrelated","expired","distant","no source","sheathed","wall"}) do
-        local g,e,b=visualGame()
-        b.dead,b.profile=false,"alive"
-        setHealth(b,20)
-        g:wait(.12)
-        local hit={targetId=b.id,shooterId=e.id}
-        if why=="unrelated" then hit.shooterId=20
-        elseif why=="no source" then hit.shooterId=nil
-        elseif why=="distant" then function b:GetWorldPos() return v(0,20,0) end
-        elseif why=="sheathed" then e.drawn=false
-        elseif why=="wall" then g.hits={{}} end
-        g.SinglePlayer.Client:OnHit(hit)
-        if why=="expired" then g:wait(.2) end
-        if why~="survives" then b.hp=0 end
-        g:wait(.26)
-        assert(#g.writes==0,why)
-    end
+check("rotation about a stationary midpoint sends opposite local vectors at either end",function()
+    local g,e,b=scene()
+    local other=g:npc(4)
+    other.dead=true
+    g:wait(.12)
+    local angle=.11
+    e.axis=v(math.sin(angle),math.cos(angle),0)
+    e.base=v(-.08-.425*e.axis.x,.425-.425*e.axis.y,.2)
+    g.hits={{collider=b,partid0=0,partid1=9},{collider=other,partid0=11,partid1=15}}
+    g:wait(.02)
+    local a,c=assert(b.pushes[1]),assert(other.pushes[1])
+    near(g.proxy.pos.x,-.08)
+    near(g.proxy.pos.y,.425)
+    near(a.pos.x,-.08-.38*e.axis.x)
+    near(c.pos.x,-.08+.38*e.axis.x)
+    near(a.n,2.5*.76*math.sin(angle/2)/.016)
+    near(a.n,c.n)
+    near(a.dir.x,-c.dir.x)
+    near(a.dir.y,-c.dir.y)
+    assert(a.dir.x<-.99 and c.dir.x>.99 and a.part==9 and c.part==15)
 end)
 
-check("anticipate an approaching held model only for a fallen body, without opening physics",function()
-    for _,why in ipairs({"corpse","alive","stationary","distant","wall","NPC","disabled","unreadable"}) do
-        local g,e,b=visualGame(why=="NPC" and "npc" or "player")
-        if why=="alive" then b.dead,b.profile=false,"alive" end
-        if why=="disabled" then g.FedhoriaKCD.set("passage","0") end
-        if why=="wall" then g.hits={{}} end
-        if why=="unreadable" then g.badQuery=true end
-        function b:GetWorldBBox()
-            local x=why=="distant" and 3 or .07
-            return v(x,.4,.03),v(x+.3,.95,.32)
-        end
-        g:wait(.12)
-        assert(#g.writes==0)
-        if why~="stationary" then e.base=v(-.02,0,.2) end
-        g:wait(.018)
-        g:expectVisual(why=="corpse")
-        assert(g.proxy.gate==0 and #b.pushes==0)
-        if why=="corpse" then
-            assert(g:cmd("passage"):find("approche",1,true))
-            g:wait(.22)
-            g:expectVisual(false)
-        else assert(#g.writes==0,why) end
-    end
+check("rotation about the grip scales by distance and chooses one fastest sphere per body",function()
+    local g,e,b=scene()
+    local other=g:npc(4)
+    other.dead=true
+    g:wait(.12)
+    e.axis=v(.1,math.sqrt(.99),0)
+    g.hits={{collider=b,partid0=0,partid1=7},{collider=b,partid0=11,partid1=5},
+        {collider=b,partid0=1,partid1=6},{collider=other,partid0=0,partid1=0}}
+    g:wait(.02)
+    assert(#b.pushes==1 and b.pushes[1].part==5 and other.pushes[1].part==0)
+    near(b.pushes[1].n/other.pushes[1].n,.805/.045)
+    assert(g:cmd("status"):find("poussees=2"))
 end)
 
-check("body-only entry is bounded even when contact persists, also in fed_tout",function()
-    for _,all in ipairs({false,true}) do
-        local g,e,b=visualGame()
-        if all then g:cmd("tout") end
+check("gain is live, accepts comma decimals, zero and bounded large values",function()
+    for _,gain in ipairs({"0","0,5","1","2","10","11","-1","no"}) do
+        local g,e,b=scene()
         g:wait(.12)
+        local old=g.proxy
+        local command=g.commands.fed_set:gsub("%%%%",'"force","'..gain..'"')
+        setfenv(assert(loadstring(command)),g)()
+        e.base.x=e.base.x+.032
         g:overlapBody()
-        g:wait(.025)
-        g:expectVisual(true)
-        assert(g.proxy.gate~=0 and g:cmd("passage"):find("corps | 4/4",1,true))
-        g:wait(.55)
-        g:expectVisual(false)
-        assert(#g.writes==8 and g.proxy.gate~=0)
-    end
-end)
-
-check("cancel early on walls, living actors, carry, item swap, disabled contacts and loads",function()
-    for _,why in ipairs({"wall","live","carry","holster","swap","hide","toggle","reset","contact","load","passage","missing","revive","error","unload"}) do
-        local g,e,b,obj=visualGame()
-        g:wait(.12)
-        g:overlapBody()
-        g:wait(.025)
-        g:expectVisual(true)
-        local form=g.proxy
-        if why=="wall" then g.hits[2]={}
-        elseif why=="live" then g.hits[2]={collider=g:npc(11)}
-        elseif why=="carry" then e.actor={IsCarryingCorpse=function() return true end}
-        elseif why=="holster" then e.drawn=false
-        elseif why=="swap" then e.item="new"
-        elseif why=="hide" then obj.hidden=true
-        elseif why=="toggle" or why=="reset" then g:cmd(why)
-        elseif why=="load" then g.restart()
-        elseif why=="missing" then g.player=nil
-        elseif why=="revive" then b.dead,b.profile=false,"alive"
-        elseif why=="error" then g.System.GetCurrTime=function() error("unavailable") end
-        elseif why=="unload" then g.FedhoriaKCD=nil
-        else g.FedhoriaKCD.set(why,"0") end
         g:wait(.03)
-        g:expectVisual(false)
-        if why=="passage" then assert(g.proxy==form and form.gate~=0 and not form.destroyed) end
-    end
-end)
-
-check("readback detects refused and unavailable settings, no gameplay command fallback",function()
-    for _,why in ipairs({"refused","absent","throws","partial","no setter"}) do
-        local g=visualGame()
-        local set=g.System.SetCVar
-        if why=="absent" then g.System.GetCVar=nil
-        elseif why=="no setter" then g.System.SetCVar=nil
+        assert(g.proxy==old and old.gate==0 and g.spawns==1)
+        if gain=="0" then assert(#b.pushes==0 and b.wakes==0)
         else
-            function g.System.SetCVar(k,n)
-                if why=="throws" then error("read-only") end
-                if why=="partial" and k==filters[1] then set(k,n) end
-            end
+            local factor=({["0,5"]=.5,["2"]=2,["10"]=10})[gain] or 1
+            near(b.pushes[1].n,math.min(35,5*factor))
+            near(b.pushes[1].dir.x,1)
         end
-        g:wait(.12)
-        g:overlapBody()
-        g:wait(.03)
-        local msg=g:cmd("passage")
-        assert(msg:find(why=="partial" and "1/4" or "0/4",1,true),why)
-        assert(g.proxy.gate~=0 and not g.proxy.destroyed)
-        g:wait(.25)
-        g:expectVisual(false)
     end
 end)
 
-check("restore retries transient failures and respects external changes and aliases",function()
-    local g=visualGame()
-    local get,set=g.System.GetCVar,g.System.SetCVar
-    local refused=false
-    function g.System.GetCVar(k)
-        if k==filters[2] then k=filters[1] end
-        return get(k)
-    end
-    function g.System.SetCVar(k,n)
-        if k==filters[1] and n~=3 and not refused then refused=true return end
-        set(k,n)
-    end
+check("holding contact never stacks impulses and a separated return re-arms",function()
+    local g,e,b=scene()
     g:wait(.12)
     g:overlapBody()
-    g:wait(.03)
-    assert(#g.writes==3)
-    g.values[filters[4]]=0.75
-    g:wait(.26)
-    assert(refused and #g.writes==5)
-    assert(g.values[filters[1]]==.125 and g.values[filters[4]]==.75)
+    for i=1,26 do
+        e.base.x=e.base.x+.016
+        if i==12 then g.FedhoriaKCD.set("force",2) end
+        g:wait(.016)
+    end
+    assert(#b.pushes==1)
+    g.hits={}
+    g:wait(.04)
+    g:overlapBody()
+    e.base.x=e.base.x-.016
+    g:wait(.016)
+    assert(#b.pushes==2 and b.pushes[2].dir.x<0)
+    near(b.pushes[2].n,5)
 end)
 
-check("HP-only fallback needs the same collider and a recent moving player shape",function()
-    for _,why in ipairs({"verified","static","no collision","different","other attacker"}) do
-        local g,e,b=visualGame()
-        b.dead,b.profile=false,"alive"
-        setHealth(b,30)
+check("contact centre recovers unknown or different slot IDs, no guessing remote points",function()
+    for _,slot in ipairs({1,520,"missing"}) do
+        local g,e,b=scene()
         g:wait(.12)
-        if why~="static" then e.base=v(-.02,0,.2) end
-        g:wait(.016)
-        if why=="different" then
-            local another=g:npc(13)
-            another.dead=true
-            g.hits={{collider=another}}
-        elseif why~="no collision" then g:overlapBody() end
-        if why=="other attacker" then g.SinglePlayer.Client:OnHit({target=b,shooterId=19}) end
-        b.hp=0
-        g:wait(.016)
-        local fatal=g:cmd("passage"):find("fatal au contact",1,true)
-        assert((fatal~=nil)==(why=="verified"),why)
-        g:wait(.4)
-        g:expectVisual(false)
+        g:overlapBody(slot,68,v(-.04,.805,.2))
+        e.base.x=e.base.x+.032
+        g:wait(.02)
+        assert(g:cmd("os"):find("boule 12/12") and b.pushes[1].part==68)
+        near(b.pushes[1].pos.y,.805)
+    end
+    for _,point in ipairs({v(0,0,0),v(100,50,12),v(0/0,3,4)}) do
+        local g,e,b=scene()
+        g:wait(.12)
+        g.hits={{collider=b,center=point}}
+        e.base.x=e.base.x+.032
+        g:wait(.03)
+        assert(#b.pushes==0 and b.wakes==0)
+    end
+end)
+
+check("no impulse from a static sensor, initial overlap, teleport, equip swap or model return",function()
+    for _,why in ipairs({"still","initial","teleport","swap","hidden","reset","reversal"}) do
+        local g,e,b,obj=scene()
+        if why=="initial" then g:overlapBody() end
+        g:wait(.12)
+        g:overlapBody()
+        if why=="initial" then e.base.x=e.base.x+.032
+        elseif why=="teleport" then e.base.x=.85
+        elseif why=="swap" then e.item="new" e.base.x=.08
+        elseif why=="reset" then g.restart()
+        elseif why=="reversal" then e.axis=v(0,-1,0)
+        elseif why=="hidden" then
+            function e:GetBonePos() return e.base end
+            obj.hidden=true
+            g:wait(.08)
+            obj.hidden=false
+            e.base.x=.02
+        end
+        g:wait(.26)
+        assert(#b.pushes==0 and g.proxy.gate==0 and b.wakes==0,why)
+    end
+end)
+
+check("only changed state and local overlap allow pushing a newly fallen body",function()
+    local g,e,b=scene()
+    b.dead,b.profile=false,"alive"
+    g:wait(.12)
+    g:overlapBody()
+    e.base.x=e.base.x+.032
+    g:wait(.02)
+    assert(#b.pushes==0)
+    b.dead=true
+    e.base.x=e.base.x+.032
+    g:wait(.02)
+    assert(#b.pushes==1 and b.wakes==1 and #b.launches==0)
+end)
+
+check("fed_tout extends pushes to movable props only and never enables native collisions",function()
+    for _,all in ipairs({true,false}) do
+        local g,e,b,obj=scene()
+        g:wait(.12)
+        local p=g.proxy
+        if all then g:cmd("tout") end
+        local crate={id=5,class="BasicEntity",GetMass=function() return 2 end}
+        local calls=0
+        function crate:AddImpulse(part,point,dir,n)
+            assert(part==11 and dir.x>0)
+            calls=calls+1
+        end
+        g.entities[5]=crate
+        local living=g:npc(6)
+        g.hits={{collider=crate,partid0=3,partid1=11},{collider=living,partid0=4},
+            {collider=g.player,partid0=3},{collider=obj,partid0=2},{}}
+        e.base.x=e.base.x+.032
+        g:wait(.04)
+        assert(calls==(all and 1 or 0) and #living.pushes==0)
+        assert(p==g.proxy and p.passive and p.gate==0 and p.surface==0 and p.filter==-1)
+        if all then assert(g:cmd("tout"):find("CORPS")) end
+    end
+end)
+
+check("no push on a hidden, attached, carried, mounted, missing or living target",function()
+    for _,why in ipairs({"hidden","parent","linked","mount","missing","live","carry"}) do
+        local g,e,b=scene()
+        g:wait(.12)
+        g:cmd("tout")
+        if why=="hidden" then function b:IsHidden() return true end
+        elseif why=="parent" then function b:GetParent() return e end
+        elseif why=="linked" then function b.actor:GetLinkedEntity() return e end
+        elseif why=="mount" then b.horse=true
+        elseif why=="missing" then g.entities[b.id]=nil
+        elseif why=="live" then b.dead,b.profile=false,"alive"
+        else e.actor={IsCarryingCorpse=function() return true end} end
+        g:overlapBody()
+        e.base.x=e.base.x+.032
+        g:wait(.03)
+        assert(#b.pushes==0 and b.wakes==0,why)
+    end
+end)
+
+check("fast swept contact uses its own trajectory and world point even if overlap query fails",function()
+    for _,bad in ipairs({false,true}) do
+        local g,e,b,obj=scene()
+        g.badQuery=bad
+        g:wait(.12)
+        local calls=0
+        function g.Physics.RayWorldIntersection(a,d,n,mask,owner,skip)
+            assert(n==1 and mask==287 and owner==e.id and skip==obj.id)
+            calls=calls+1
+            if a.y>.8 then return {{entity=b,dist=d.x*.5,partid=12}} end
+            return {}
+        end
+        e.base.x=e.base.x+.10
+        g:wait(.02)
+        assert(calls==12 and #b.pushes==1 and b.pushes[1].part==12)
+        near(b.pushes[1].pos.x,-.03)
+        near(b.pushes[1].pos.y,.805)
+        near(b.pushes[1].n,2.5*.10/.016)
+        assert(g:cmd("os"):find("trajet"))
+    end
+end)
+
+check("no guessed position, no remote swept hit and no fallback velocity on failed impulse",function()
+    for _,why in ipairs({"no point","ray miss","no API","refused"}) do
+        local g,e,b=scene()
+        g:wait(.12)
+        if why=="no point" then g.hits={{collider=b}}
+        elseif why=="ray miss" then
+            g.badQuery=true
+            function g.Physics.RayWorldIntersection() return {{entity=b,pos=v(0,15,0)}} end
+        elseif why=="no API" then g:overlapBody() b.AddImpulse=nil
+        else g:overlapBody() function b:AddImpulse() return false end end
+        e.base.x=e.base.x+.10
+        g:wait(.04)
+        assert(#b.pushes==0 and #b.launches==0 and g.proxy.gate==0)
+        assert(g:cmd("status"):find("poussees=0"))
+    end
+end)
+
+check("an entities-only overlap report must be localized by an actual sphere trace",function()
+    local g,e,b=scene()
+    g:wait(.12)
+    g.overlap=function() return {entities={b},contacts={}} end
+    function g.Physics.RayWorldIntersection(a,d)
+        if a.y<.05 then return {{entity=b,dist=d.x/2}} end
+        return {}
+    end
+    e.base.x=e.base.x+.032
+    g:wait(.02)
+    assert(#b.pushes==1 and b.pushes[1].part==-1)
+    near(b.pushes[1].pos.y,.045)
+    near(b.pushes[1].pos.x,-.064)
+end)
+
+check("equivalent world motion gives the same impulse at different frame intervals",function()
+    for _,dt in ipairs({.016,.031,.05}) do
+        local g,e,b=scene()
+        g:wait(.114)
+        e.base.x=e.base.x+dt*2
+        g:overlapBody(7,8)
+        g.queue[1].due=.114+dt
+        g:wait(dt+.001)
+        near(b.pushes[1].n,5)
     end
 end)
 

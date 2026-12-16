@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>ABRICOT - Prototype de collision physique indépendante et ragdolls natifs.</description>
+    <description>COCO - Capteurs sans collision et impulsions locales sur les ragdolls.</description>
     <author>IXSKY6000</author>
-    <version>0.14.0</version>
+    <version>0.15.0</version>
   </info>
 </kcd_mod>

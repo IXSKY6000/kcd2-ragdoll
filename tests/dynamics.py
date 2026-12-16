@@ -129,12 +129,16 @@ def simulate(package, sign, mode, period, reach, width):
     lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
     if crate:
-        # No NPC or working overlap query. Compare identical paths with and
-        # without the diagnostic using only the two masks from the packaged Lua.
-        g.entities[2]=None
-        g.badQuery=True
+        lua.execute("""
+            npc={id=2,class="BasicEntity",GetMass=function() return 1 end}
+            entities[2]=npc
+        """)
         if mode=="all":
             g.FedhoriaKCD.tout()
+    if mode=="disabled":
+        g.FedhoriaKCD.set("force",0)
+    if mode=="double":
+        g.FedhoriaKCD.set("force",2)
     base=anchor.copy()
     # Keep the tip 15 mm above the floor on contact passes for both model sizes.
     base[2]=reach+(.40 if mode=="miss" else .015)
@@ -151,7 +155,7 @@ def simulate(package, sign, mode, period, reach, width):
         xyz=" ".join(map(str,pos))
         mass=obj.mass/(len(obj.slots)+1)
         xml+=(f'<geom type="sphere" pos="{xyz}" size="{slot.scale/2}" '
-              f'mass="{mass}" contype="4" conaffinity="1"/>')
+              f'mass="{mass}" contype="0" conaffinity="0"/>')
     new=model(xml+"</body>",crate)
     state=mj.MjData(new)
     state.qpos[:m.nq]=d.qpos
@@ -160,25 +164,33 @@ def simulate(package, sign, mode, period, reach, width):
     state.qpos[-4:]=[half,-half,0,0]
     start=m.ngeom
     m,d=new,state
-    m.geom_conaffinity[start:]=0
-    m.geom_contype[start:]=0
-    mj.mj_forward(m,d)
-    assert abs(m.body("proxy").mass[0]-3)<1e-5
+    assert np.all(m.geom_contype[start:]==0) and np.all(m.geom_conaffinity[start:]==0)
+    impulses=[]
+    pending=[]
+    points=[]
     def overlap():
-        # The equivalent of CheckCollisions. Distances are queried even when
-        # response is off. Only MuJoCo's native solver produces contact forces.
+        # Read the position assigned by Lua. Each sphere can report several
+        # contacts. MuJoCo never solves those pairs (both masks stay zero).
+        d.qpos[-7:-4]=arr(obj.pos)
+        mj.mj_forward(m,d)
         hits=lua.table()
+        points.clear()
         for i in range(start,m.ngeom):
-            for j in range(start):
-                if mj.mj_geomDistance(m,d,i,j,.01,None)<0:
-                    collider=g.npc if j else None
-                    if mode=="blocked":
-                        hits[2]=lua.table(collider=lua.table(id=9))
-                    hits[1]=lua.table(collider=collider)
-                    return lua.table(contacts=hits)
+            for j in range(1,start):
+                line=np.zeros(6)
+                distance=mj.mj_geomDistance(m,d,i,j,.01,line)
+                if distance>=0:
+                    continue
+                point=(line[:3]+line[3:])/2
+                points.append((j,point))
+                hits[len(points)]=lua.table(collider=g.npc,partid0=i-start,
+                                             partid1=j,center=vec(*point))
         return lua.table(contacts=hits)
+    def impulse(part,point,direction,strength):
+        pending.append((part,arr(point),arr(direction),strength))
     g.overlap=overlap
-    active=0
+    g.receive=impulse
+    lua.execute("function npc:AddImpulse(...) receive(...) end")
     travel=[]
     for step in range(1,int(1.05/period)):
         g.time=step*period
@@ -186,28 +198,31 @@ def simulate(package, sign, mode, period, reach, width):
             speed=.55 if mode=="slow" else 1.4
             base[1]=anchor[1]+sign*np.clip((g.time-.12)*speed-.20,-.20,.13)
         g.base=vec(*base)
-        obj.pos=vec(*d.body("proxy").xpos)
-        rotation=d.body("proxy").xmat.reshape((3,3))
-        obj.axis=vec(*rotation[:,1])
         g.callback()
-        assert g.spawns==1 and not obj.destroyed,logs
-        # Only the independent proxy gets velocity commands.
-        d.qvel[-6:-3]=arr(obj.velocity)
-        d.qvel[-3:]=rotation.T @ arr(obj.spin)
-        active+=int(obj.gate!=0)
-        m.geom_conaffinity[start:]=1 if obj.gate else 0
-        m.geom_contype[start:]=2 if obj.surface else 0
-        mj.mj_step(m,d,nstep=round(period/m.opt.timestep))
+        assert g.spawns==1 and not obj.destroyed and obj.gate==0 and obj.surface==0 and obj.passive,logs
+        assert np.allclose(arr(obj.axis),[0,0,-1])
+        assert len(pending)<=1
+        for part,point,direction,n in pending:
+            assert any(j==part and np.allclose(pt,point) for j,pt in points)
+            assert np.allclose(direction,[0,sign,0])
+            assert 0<n<=35
+            # Apply exactly the recorded local impulse over one simulation step.
+            mj.mj_applyFT(m,d,direction*n/m.opt.timestep,np.zeros(3),point,
+                          m.geom_bodyid[part],d.qfrc_applied)
+            impulses.append(n)
+        mj.mj_step(m,d)
+        d.qfrc_applied[:]=0
+        pending.clear()
+        mj.mj_step(m,d,nstep=round(period/m.opt.timestep)-1)
         travel.append(sign*(d.body(wrist).xpos[1]-initial[1]))
     peak=max(travel)
-    print(f"{reach:.3f}m {mode:7s} {wrist} dt={period:.3f}s active frames={active} target shift={peak:.3f}m")
-    if mode in ("touch","slow","all"):
-        assert active and .005<peak<.5,(logs,travel)
+    print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s impulses={impulses} target shift={peak:.3f}m")
+    if mode in ("touch","slow","all","double"):
+        assert impulses and .002<peak<1.5,(logs,peak)
+        assert np.isclose(impulses[0],(1 if crate else 2.5)*speed*(2 if mode=="double" else 1))
     else:
-        assert active==0 and max(map(abs,travel))<.01,(logs,travel)
-    if crate:
-        assert active==(len(travel) if mode=="all" else 0)
-    else:
+        assert not impulses and max(map(abs,travel))<.01,(logs,peak)
+    if not crate:
         assert d.body("pelvis").xpos[2]<.20
     assert not np.any(d.xfrc_applied) and not np.any(d.qfrc_applied)
 
@@ -219,6 +234,6 @@ if __name__=="__main__":
     package=build(False,flat=True)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","slow","miss","still","blocked","crate","all"):
+            for mode in ("touch","slow","double","miss","still","disabled","crate","all"):
                 for reach,width in [(.85,.09),(.686,.06)]:
                     simulate(package,sign,mode,period,reach,width)

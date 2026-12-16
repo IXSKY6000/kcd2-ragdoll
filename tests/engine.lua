@@ -45,18 +45,18 @@ return function(g)
         function e:SetPhysicParams(key,p)
             if key==16 then
                 if p.flags_mask==0x1000000 then
-                    assert(p.flags==0 and self.gate==0)
-                    self.solid=true
+                    assert(p.flags==0x1000000 and self.gate==0)
+                    self.passive=true
                     return
                 end
-                assert(p.flags==p.flags_collider and (p.flags==0 or p.flags==4091))
+                assert(p.flags==p.flags_collider and p.flags==0)
                 assert(p.flags_mask==0xFFFF and p.flags_collider_mask==65535)
                 self.surface=p.flags
                 self.gate=p.flags_collider
                 self.changes=self.changes+1
             elseif key==21 then
                 if g.badFilter then return false end
-                assert(p.collisionClassUNSET==-1 and p.collisionClassIgnoreUNSET==-1)
+                assert(p.collisionClassUNSET==-1 and p.collisionClassIgnore==-1)
                 assert(p.collisionClass==0)
                 self.filter=p.collisionClassIgnore
             elseif key==5 then
@@ -65,7 +65,7 @@ return function(g)
             else error("unknown physics parameter") end
         end
         function e:CheckCollisions(mask,types)
-            assert((mask==30 or mask==287) and types==4091)
+            assert(mask==30 and types==4091 and self.gate==0 and self.passive)
             self.queryMask=mask
             if g.badQuery then error("missing binding") end
             if g.overlap then return g.overlap() end

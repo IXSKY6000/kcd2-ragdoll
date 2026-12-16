@@ -1,0 +1,160 @@
+-- Classify the actual collider, independently of the 30 m death-polling
+-- list. Saved, sleeping, knocked-out and newly fallen bodies all matter.
+local function bodyKind(e)
+    if not e or not e.id or e.player or (player and player.id==e.id)
+        or (g_localActor and g_localActor.id==e.id) then return end
+    if yes(optional(e,"IsHidden")) or yes(optional(e.human,"IsMounted")) or attached(e) or carrying(e) then return end
+    if e.class=="DeadBody" or e.type=="DeadBody" then return "DeadBody" end
+    if not e.actor or (e.Properties and (yes(e.Properties.bIsDummy) or e.Properties.ControlProfile==1)) then return end
+    if yes(optional(e.actor,"IsDead")) then return "mort" end
+    if yes(optional(e.actor,"IsUnconscious")) then return "KO" end
+    local profile=profileOf(e.actor)
+    if profile=="ragdoll" or profile=="sleep" then return profile end
+    local hp=health(e)
+    if hp and hp<=0 then return "0 PV" end
+end
+
+local dynamic=(ent_sleeping_rigid or 2)+(ent_rigid or 4)+(ent_living or 8)+(ent_independent or 16)
+
+local function targetKind(body)
+    local kind=bodyKind(body)
+    if kind then return kind end
+    -- fed_tout also tests movable props, never a living actor or a carrier.
+    if cfg.tout==0 or not body or body.actor or body.human or body.player or attached(body)
+        or body.class=="DeadBody" or body.type=="DeadBody" or yes(optional(body,"IsHidden"))
+        or (player and body.id==player.id) or (g_localActor and body.id==g_localActor.id) then return end
+    local mass=optional(body,"GetMass")
+    if type(mass)=="number" and mass>0 then return "objet",mass end
+end
+
+local function partNumber(n)
+    if type(n)=="number" and n>=0 and n<2147483647 and n==math.floor(n) then return n end
+end
+
+-- CryEngine returns a part ID for each side of the geometry intersection.
+-- Validate the sensor ID against the world point: IDs need not be dense
+-- slot numbers. If necessary use the closest sphere that contains the point.
+local function localize(p,centers,hit)
+    local index=partNumber(hit.partid0)
+    local point=vector(hit.center) or vector(hit.pos)
+    if not point then
+        if hit.center~=nil or hit.pos~=nil then return end
+        if index and centers[index] then return index,centers[index] end
+        return
+    end
+    local tolerance=p.radius*(p.shape==1 and 1 or 1.733)+0.012
+    if index and centers[index] and length(sub(centers[index],point))<=tolerance then
+        return index,point
+    end
+    local best
+    for i=0,p.parts-1 do
+        local distance=length(sub(centers[i],point))
+        if distance<=tolerance then best,tolerance=i,distance end
+    end
+    return best,point
+end
+
+-- An exact overlap may be skipped between two samples. Trace that sphere's
+-- centre only over its actual displacement. A miss never authorizes a push.
+local function swept(ctx,owner,item,a,delta)
+    ctx.probes=ctx.probes+1
+    local ok,hits=pcall(Physics.RayWorldIntersection,a,delta,1,ent_all or 287,owner,item)
+    local h=ok and type(hits)=="table" and hits[1]
+    if type(h)~="table" then return end
+    local id=(type(h.entity)=="table" and h.entity.id) or h.entityId
+    if not id then return end
+    local point=vector(h.pos)
+    if not point and type(h.dist)=="number" and h.dist>=0 and h.dist<=length(delta) then
+        point=add(a,mul(unit(delta),h.dist))
+    end
+    if not point then return end
+    local u=dot(sub(point,a),delta)/dot(delta,delta)
+    if u<0 or u>1.001 or length(sub(point,add(a,mul(delta,u))))>0.005 then return end
+    return id,point,partNumber(h.partid or h.partId)
+end
+
+local function sense(ctx,p,e,owner,item,centers,now,onContact,isPlayer)
+    local dt=now-p.time
+    local prev=p.centers
+    local valid=prev and dt>=0.004 and dt<=0.10
+    if valid then
+        local distance=math.max(length(sub(centers[0],prev[0])),
+            length(sub(centers[p.parts-1],prev[p.parts-1])))
+        valid=distance<=math.min(1.05,dt*32)
+    end
+    local touched,choices,latched={},{},{}
+    local function consider(id,index,point,part,source)
+        if not id or id==owner or id==item or id==p.id then return end
+        if not touched[id] then
+            local body=System.GetEntity(id)
+            if not body or body.id~=id or not targetKind(body) then return end
+            touched[id]=true
+            if not p.touched or not p.touched[id] then ctx.count=ctx.count+1 end
+        end
+        if not valid or p.latched[id] or ctx.cooldown[id] or cfg.force==0 then
+            latched[id]=true
+            return
+        end
+        if not index or not point or dot(point,point)==0 then return end
+        local velocity=mul(sub(centers[index],prev[index]),1/dt)
+        local speed=length(velocity)
+        if speed<0.2 then return end
+        local old=choices[id]
+        if old and (old.source=="surface" and source=="trajet" or old.speed>=speed) then return end
+        choices[id]={index=index,point=point,part=part or -1,velocity=velocity,speed=speed,source=source}
+    end
+
+    ctx.probes=ctx.probes+1
+    local result=optional(e,"CheckCollisions",dynamic,solid)
+    local hits=type(result)=="table" and result.contacts
+    local precise=type(hits)=="table"
+    if precise then
+        if not next(hits) and type(result.entities)=="table" and next(result.entities) then precise=false end
+        for _,h in pairs(hits) do
+            if type(h)=="table" and type(h.collider)=="table" and h.collider.id then
+                local index,point=localize(p,centers,h)
+                if not index then precise=false end
+                consider(h.collider.id,index,point,partNumber(h.partid1),"surface")
+            else
+                precise=false
+            end
+        end
+    end
+    local canTrace=Physics and Physics.RayWorldIntersection
+    if valid and canTrace and cfg.force>0 then
+        for i=0,p.parts-1 do
+            local delta=sub(centers[i],prev[i])
+            local travel=length(delta)
+            if travel>=dt*0.2 and (not precise or travel>1.5*p.radius) then
+                local id,point,part=swept(ctx,owner,item,prev[i],delta)
+                if id then consider(id,i,point,part,"trajet") end
+            end
+        end
+    end
+    -- One entry per body. A single contact patch may span several slots
+    -- and generate many records, even on a stationary object.
+    local label=not precise and "sonde incomplete" or (next(touched) and "contact" or "pret")
+    if not valid and prev then label="recalage" end
+    for id,c in pairs(choices) do
+        local body=System.GetEntity(id)
+        local kind,mass=targetKind(body)
+        if kind and body.id==id and not latched[id] then
+            -- Cap the equivalent mass for very light props in fed_tout.
+            local scale=math.min(2.5,mass or 2.5)
+            local magnitude=math.min(35,scale*c.speed*cfg.force)
+            latched[id]=true
+            ctx.cooldown[id]=now+0.12
+            if body.AddImpulse then request(body,"AwakePhysics",1) end
+            if request(body,"AddImpulse",c.part,c.point,unit(c.velocity),magnitude) then
+                ctx.pushes=ctx.pushes+1
+                label="poussee"
+                onContact(ctx,c,magnitude,p.parts,now,isPlayer)
+            else
+                label="impulsion refusee"
+                ctx.warn("impulsion","AddImpulse indisponible ou refuse")
+            end
+        end
+    end
+    p.latched,p.touched=latched,touched
+    return label
+end
