@@ -60,7 +60,7 @@ def model(proxy=""):
           </body>"""
     return mj.MjModel.from_xml_string(xml+"</body>"+proxy+"</worldbody></mujoco>")
 
-def simulate(package, sign, mode, period):
+def simulate(package, sign, mode, period, reach, width):
     # Let the mannequin come to rest before introducing the moving object.
     m=model()
     d=mj.MjData(m)
@@ -87,28 +87,35 @@ def simulate(package, sign, mode, period):
         return np.array([v.x,v.y,v.z],dtype=float)
     g=lua.globals()
     g.root=vec(*d.body("pelvis").xpos)
+    g.reach,g.width=reach,width
     lua.execute("""
         time=0
         Script={SetTimer=function(ms,fn) callback=fn end}
         player={id=1,GetWorldPos=function() return root end,
-            GetAttachmentBone=function() return "RightWeaponSlot" end,
-            GetBonePos=function() return base end,
-            GetBoneLocal=function(self,name,dir) return {x=dir.x,y=-dir.y,z=-dir.z} end,
             human={IsWeaponDrawn=function() return true end,
                    GetItemInHand=function(self,hand) if hand==0 then return "test" end end}}
         npc={id=2,class="NPC",actor={IsDead=function() return true end}}
         function npc:GetWorldPos() return root end
-        entities={[2]=npc}
+        held={id=3,class="PickableItem",item={
+                GetId=function() return "test" end,
+                GetEntityHoldingInHand=function() return player end},
+              GetWorldPos=function() return base end,
+              GetDirectionVector=function(self,i) if i==2 then return {x=0,y=0,z=-1} end end,
+              GetLocalBBox=function()
+                  return {x=-.0085,y=-width/2,z=-.11},{x=.0085,y=width/2,z=reach}
+              end}
+        entities={[2]=npc,[3]=held}
         System={GetCurrTime=function() return time end,
                 GetEntity=function(id) return entities[id] end,
-                GetEntitiesInSphere=function() return {npc} end,LogAlways=function(m) report(m) end}
+                GetEntitiesInSphere=function() return entities end,LogAlways=function(m) report(m) end}
     """)
     logs=[]
     g.report=logs.append
     lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
     base=anchor.copy()
-    base[2]=1.25 if mode=="miss" else .865
+    # Keep the tip 15 mm above the floor on contact passes for both model sizes.
+    base[2]=reach+(.40 if mode=="miss" else .015)
     base[1]-=.20*sign
     g.base=vec(*base)
     g.callback()
@@ -169,7 +176,7 @@ def simulate(package, sign, mode, period):
         mj.mj_step(m,d,nstep=round(period/m.opt.timestep))
         travel.append(sign*(d.body(wrist).xpos[1]-initial[1]))
     peak=max(travel)
-    print(f"{mode:7s} {wrist} dt={period:.3f}s active frames={active} wrist shift={peak:.3f}m")
+    print(f"{reach:.3f}m {mode:7s} {wrist} dt={period:.3f}s active frames={active} wrist shift={peak:.3f}m")
     if mode in ("touch","slow"):
         assert active and .005<peak<.5,(logs,travel)
     else:
@@ -186,4 +193,5 @@ if __name__=="__main__":
     for sign in (-1,1):
         for period in (.016,.034):
             for mode in ("touch","slow","miss","still","blocked"):
-                simulate(package,sign,mode,period)
+                for reach,width in [(.85,.09),(.686,.06)]:
+                    simulate(package,sign,mode,period,reach,width)

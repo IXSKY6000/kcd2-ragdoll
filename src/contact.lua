@@ -103,9 +103,13 @@ local function holder(ctx,e,hero,now,onContact)
     ctx.holders[e.id]=carrier
     carrier.seen=now
     local modes={}
+    local main=handItem(e,0)
+    local off=handItem(e,1)
+    if main==off then off=nil end -- One object can occupy both hands.
+    local hands={main,off}
     for i,slot in ipairs(slots) do
         local state=carrier[i]
-        local seg,mode=heldSegment(e,root,slot,state,now)
+        local seg,mode=heldSegment(e,root,hands[i],state,now)
         local ok,detail=pcall(track,ctx,state,seg,e.id,now,onContact,isPlayer,mode)
         if not ok then
             local fallback=not state.shape and (detail=="volume physique absent" or detail=="geometrie absente"
@@ -116,7 +120,7 @@ local function holder(ctx,e,hero,now,onContact)
             state.retryProxy,state.failure=now+(fallback and 0.05 or 3),tostring(detail)
             ctx.warn("forme physique",detail)
         end
-        modes[i]=slot.short.."="..tostring(detail)
+        modes[i]=slot.."="..tostring(detail)
     end
     if isPlayer then ctx.detail=table.concat(modes," | ") end
 end

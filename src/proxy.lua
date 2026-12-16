@@ -86,7 +86,7 @@ local function createProxy(state,seg,now)
     if diameter<0.01 or math.min(size.x,size.y,size.z)<diameter*0.85 then
         error("primitive introuvable ou invalide",0)
     end
-    local radius=math.min(0.045,span*0.25)
+    local radius=math.min(seg.radius,span*0.25)
     local scale=2*radius/diameter
     local offset=mul(mix(lo,hi,0.5),scale)
     local steps=math.ceil((span-2*radius)/(1.65*radius))

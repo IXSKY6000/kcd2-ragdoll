@@ -263,7 +263,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("PRUNE 0.10.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("MELON 0.11.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -366,8 +366,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="PRUNE")
-    local label="Fedhoria PRUNE 0.10.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="MELON")
+    local label="Fedhoria MELON 0.11.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -428,12 +428,20 @@ local function equip(e,side)
     function e.human:GetItemInHand(hand)
         if hand==side then return e.item end
     end
-    local joint=(side==0 and "Right" or "Left").."WeaponSlot"
-    function e:GetAttachmentBone(slot,name)
-        if slot==0 and name.."Slot"==joint then return joint end
-    end
-    function e:GetBonePos(name) if name==joint then return self.base end end
-    function e:GetBoneDir(name) if name==joint then return self.axis end end
+    -- The holsters remain present and are unrelated to the animated item.
+    function e:GetAttachmentBone(slot,name) return name.."Slot" end
+    function e:GetAttachmentCGF() return "belt.cgf" end
+    function e:GetBonePos() return v(-.25,.25,.95) end
+    function e:GetBoneDir() return v(0,0,-1) end
+    local obj={class="PickableItem",id=8,item={}}
+    function obj.item:GetId() return e.item end
+    function obj.item:GetEntityHoldingInHand() return {id=e.id} end
+    function obj:GetWorldPos() return e.base end
+    function obj:GetLocalBBox() return v(-.045,-.045,-.12),v(.045,.045,.85) end
+    function obj:GetDirectionVector(i) if i==2 then return e.axis end end
+    function obj:GetVolume() return 0 end
+    function obj:IsHidden() return self.hidden or false end
+    return obj
 end
 
 local installPhysics=assert(loadfile(arg[4]))()
@@ -446,10 +454,16 @@ local function scene(owner,side)
     body.wakes=0
     function body:AwakePhysics() self.wakes=self.wakes+1 end
     local carrier=owner=="npc" and game:npc(3) or game.player
-    equip(carrier,side)
+    local obj=equip(carrier,side)
+    game.entities[obj.id]=obj
+    game.lookups=0
+    function game.System.GetEntitiesInSphere(root,radius)
+        if radius==2.5 then game.lookups=game.lookups+1 end
+        return game.entities
+    end
     installPhysics(game)
     function game:overlapBody() self.hits={{collider=body}} end
-    return game,carrier,body
+    return game,carrier,body,obj
 end
 
 check("no impulses, ray simulation, attachment changes or damage writes",function()
@@ -459,7 +473,7 @@ check("no impulses, ray simulation, attachment changes or damage writes",functio
     end
 end)
 
-check("one independent rigid body follows a moving, rotating attachment",function()
+check("one independent rigid body follows a moving, rotating held entity",function()
     local g,e,b=scene()
     g:wait(.11)
     local p=assert(g.proxy)
@@ -560,7 +574,7 @@ check("NPC second hand and option to limit to the player",function()
     g:wait(.11)
     g:overlapBody()
     g:wait(.15)
-    assert(g.proxy.gate==3 and table.concat(g.messages," "):match("PNJ.*LeftWeaponSlot"))
+    assert(g.proxy.gate==3 and table.concat(g.messages," "):match("PNJ.*PickableItem modele"))
     g.FedhoriaKCD.set("pnj","0")
     g:wait(.25)
     assert(g.spawns==1 and g.removed==1 and #b.pushes==0)
@@ -591,13 +605,8 @@ check("no physics API leaves the native fall active without scripted motion",fun
 end)
 
 check("model length takes priority over estimates",function()
-    local g,e=scene()
-    local obj={class="PlayerWeapon",id=8}
-    function obj:GetWorldPos() return e.base end
+    local g,e,_,obj=scene()
     function obj:GetLocalBBox() return v(-.05,-.05,-.1),v(.05,.05,.80) end
-    function obj:GetDirectionVector(i) if i==2 then return front end end
-    function e:GetChildCount() return 1 end
-    function e:GetChild(i) if i==0 then return obj end end
     g.FedhoriaKCD.set("longueur",".25")
     g:wait(.1)
     near(g.proxy.pos.y,.40)
@@ -634,6 +643,82 @@ check("another stock primitive is tried when the sphere is missing",function()
     g:wait(.25)
     assert(g.spawns==2 and g.removed==1 and g.proxy.slots[0].path:match("primitive_box"))
     assert(g:cmd("os"):find("cubes"))
+end)
+
+-- Simulate the non-nil userdata returned by KCD II even for an empty hand.
+local function handle(hex)
+    local proxy=newproxy(true)
+    getmetatable(proxy).__tostring=function() return "userdata: "..hex end
+    return proxy
+end
+
+check("empty hand userdata and two holster models yield just one held shape",function()
+    local g,e,_,obj=scene()
+    local empty=handle("0000000000000000")
+    e.item=handle("0200000000000001")
+    function e.human:GetItemInHand(hand) return hand==0 and e.item or empty end
+    function obj:GetLocalBBox() return v(-.0085,-.03,-.11),v(.0085,.03,.686) end
+    function e:GetBonePos() error("should never inspect a holster") end
+    g:wait(.4)
+    assert(g.spawns==1 and g.lookups==1)
+    near(g.proxy.pos.y,.343)
+    near(g.proxy.slots[0].scale,.06)
+    assert(g:cmd("os"):find("PickableItem modele | L=main vide",1,true))
+    e.item=empty
+    g:wait(.04)
+    assert(g.removed==1 and g.lookups==1)
+    assert(g:cmd("os"):find("R=main vide | L=main vide",1,true))
+end)
+
+check("no holster fallback when an object is missing, hidden or not held",function()
+    for i=1,7 do
+        local g,e,_,obj=scene()
+        if i==1 then g.entities[obj.id]=nil
+        elseif i==2 then obj.hidden=true
+        elseif i==3 then function obj.item:GetId() return "other" end
+        elseif i==4 then function obj.item:GetEntityHoldingInHand() return {id=17} end
+        elseif i==5 then obj.item.GetEntityHoldingInHand=nil
+        elseif i==6 then obj.class="PlayerWeapon"
+        else e.human.GetItemInHand=nil end
+        g:wait(.33)
+        assert(g.spawns==0 and g.lookups<=4,i)
+    end
+end)
+
+check("cached item loses its holder and a new scene ID takes over",function()
+    local g,e,_,obj=scene()
+    g:wait(.12)
+    local old=g.proxy
+    function obj.item:GetEntityHoldingInHand() return nil end
+    g:wait(.04)
+    assert(g.removed==1 and old.destroyed and g:cmd("os"):match("objet non localise"))
+    local nextObj=equip(e,0)
+    nextObj.id=9
+    g.entities[9]=nextObj
+    g:wait(.2)
+    assert(g.spawns==2 and g.proxy~=old)
+    g.entities[9]={id=9,class="Light"}
+    g:wait(.04)
+    assert(g.removed==2)
+end)
+
+check("one item shared by both hands is followed just once",function()
+    local g,e=scene()
+    function e.human:GetItemInHand(hand) return e.item end
+    g:wait(.2)
+    assert(g.spawns==1 and g.lookups==1)
+end)
+
+check("manual dimensions apply only to confirmed entities without bounds",function()
+    local g,e,_,obj=scene()
+    obj.GetLocalBBox=nil
+    function obj:GetDirectionVector(i) if i==0 then return v(1,0,0) end end
+    g.FedhoriaKCD.set("axe","1")
+    g.FedhoriaKCD.set("inverse","1")
+    g.FedhoriaKCD.set("longueur","0.5")
+    g:wait(.12)
+    near(g.proxy.pos.x,e.base.x-.25)
+    assert(g:cmd("os"):match("PickableItem estimation"))
 end)
 
 print(total.." tests passed")
