@@ -7,7 +7,6 @@ local function health(e)
     if type(hp)=="number" and hp==hp then return hp,"actor" end
 end
 
-local function yes(x) return x==true or x==1 end
 local function excluded(e)
     if not e or not e.id or not e.actor or e.player or e==player or e==g_localActor then return true end
     if (player and e.id==player.id) or (g_localActor and e.id==g_localActor.id) then return true end

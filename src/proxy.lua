@@ -1,4 +1,4 @@
--- One query-only GeomEntity per held object. Its geometry stays out of
+-- One query-only GeomEntity per held object or fist. Its geometry stays out of
 -- both directions of native collisions, including in diagnostic mode.
 local serial=0
 
@@ -40,24 +40,29 @@ local function loadPart(e,i,path)
     if not yes(optional(e,"IsSlotGeometry",i)) then error("geometrie absente",0) end
 end
 
+local function direction(seg)
+    if seg.fist then return vec(0,1,0) end
+    return unit(sub(seg.b,seg.a))
+end
+
 local function createProxy(state,seg,now)
     if not (System.SpawnEntity and System.RemoveEntity and PE_RIGID
         and PHYSICPARAM_PART_FLAGS and PHYSICPARAM_COLLISION_CLASS and PHYSICPARAM_SIMULATION
         and ENTITY_FLAG_NO_SAVE and ENTITY_FLAG_CLIENT_ONLY) then
         error("API physique incomplete",0)
     end
-    local axis=sub(seg.b,seg.a)
-    local span=length(axis)
+    local axis=direction(seg)
+    local span=length(sub(seg.b,seg.a))
     local center=mix(seg.a,seg.b,0.5)
     serial=serial+1
     local name=string.format("Fedhoria_%s_%d_%d",CODENAME,math.floor(now*1000),serial)
     local e=System.SpawnEntity({
-        class="GeomEntity",name=name,position=center,orientation=unit(axis),
+        class="GeomEntity",name=name,position=center,orientation=axis,
         flags=ENTITY_FLAG_NO_SAVE+ENTITY_FLAG_CLIENT_ONLY,
         properties={bSaved_by_game=false,Physics={bPhysicalize=false}}
     })
     if not e or not e.id or e.class~="GeomEntity" then error("creation GeomEntity impossible",0) end
-    local p={id=e.id,name=name,identity=seg.identity,created=now,time=now,visible=cfg.visible,shape=state.shape or 1}
+    local p={id=e.id,name=name,identity=seg.identity,fist=seg.fist,created=now,time=now,visible=cfg.visible,shape=state.shape or 1}
     state.proxy=p
     if optional(e,"GetName")~=name then
         pcall(System.RemoveEntity,e.id)
@@ -67,7 +72,7 @@ local function createProxy(state,seg,now)
         error("API de contact absente",0)
     end
     must(e,"SetFlags",ENTITY_FLAG_NO_SAVE,0)
-    must(e,"SetDirectionVector",unit(axis))
+    must(e,"SetDirectionVector",axis)
     -- Measure the stock primitive before scaling. Load all slots in a single
     -- body so adjacent spheres cannot collide with one another.
     local path=primitives[p.shape]
@@ -80,16 +85,16 @@ local function createProxy(state,seg,now)
     if diameter<0.01 or math.min(size.x,size.y,size.z)<diameter*0.85 then
         error("primitive introuvable ou invalide",0)
     end
-    local radius=math.min(seg.radius,span*0.25)
+    local radius=seg.fist and seg.radius or math.min(seg.radius,span*0.25)
     local scale=2*radius/diameter
     local offset=mul(mix(lo,hi,0.5),scale)
-    local steps=math.ceil((span-2*radius)/(1.65*radius))
+    local steps=seg.fist and 0 or math.ceil((span-2*radius)/(1.65*radius))
     p.parts,p.radius,p.offsets=steps+1,radius,{}
     p.latched={}
     for i=0,steps do
         if i>0 then loadPart(e,i,path) end
         must(e,"SetSlotScale",i,scale)
-        p.offsets[i]=(i/steps-0.5)*(span-2*radius)
+        p.offsets[i]=steps==0 and 0 or (i/steps-0.5)*(span-2*radius)
         must(e,"SetSlotPos",i,sub(vec(0,p.offsets[i],0),offset))
         must(e,"DrawSlot",i,cfg.visible)
     end
@@ -122,7 +127,7 @@ end
 -- on local Y. Read the actual world transform used by the query. This
 -- includes angular motion even if the midpoint is completely stationary.
 local function follow(p,e,seg)
-    must(e,"SetDirectionVector",unit(sub(seg.b,seg.a)))
+    must(e,"SetDirectionVector",direction(seg))
     must(e,"SetPos",mix(seg.a,seg.b,0.5))
     local pos=vector(optional(e,"GetWorldPos"))
     local axis=vector(optional(e,"GetDirectionVector",1))

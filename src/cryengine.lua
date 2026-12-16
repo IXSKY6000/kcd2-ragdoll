@@ -1,6 +1,7 @@
 -- World-space measurements. Copy engine vectors, which can be reused by Lua bindings.
 local function vec(x,y,z) return {x=x, y=y, z=z} end
 local zero=vec(0,0,0)
+local function yes(x) return x==true or x==1 end
 local function add(a,b) return vec(a.x+b.x,a.y+b.y,a.z+b.z) end
 local function sub(a,b) return vec(a.x-b.x,a.y-b.y,a.z-b.z) end
 local function mul(a,n) return vec(a.x*n,a.y*n,a.z*n) end
@@ -136,4 +137,42 @@ local function heldSegment(e,root,id,state,now,side)
     local seg={a=a,b=b,radius=radius,identity=identity,time=now,hand=hand}
     state.pose=hand and length(sub(hand,a))<0.30 and seg or nil
     return seg,"PickableItem "..mode
+end
+
+-- FRAISE shows zero item handles and IsWeaponDrawn=false even in a raised
+-- guard. Read the actual hands, never the sheath slots or IK targets.
+local knuckles={"RightHandMiddle1","LeftHandMiddle1"}
+local function fistPose(e,root,drawn,carrier,now)
+    if not e.GetBonePos or not e.human.GetItemInHand then return end
+    local points={}
+    for i,name in ipairs(wrists) do
+        local hand=vector(optional(e,"GetBonePos",name))
+        if hand and length(sub(hand,root))<2.5 and length(sub(hand,root))>.05 then
+            points[i]=hand
+        end
+    end
+    local r,l=points[1],points[2]
+    if not r and not l then return end
+    if r and l and length(sub(r,l))<.03 then return end
+    local guard=drawn or yes(optional(e.soul,"IsInCombatMode"))
+    if not guard then
+        local hip=vector(optional(e,"GetBonePos","Hips"))
+        if hip and length(sub(hip,root))<1.8 then
+            local a,b=r and r.z-hip.z or 0,l and l.z-hip.z or 0
+            guard=math.max(a,b)>.30 and math.min(a,b)>.12
+        end
+    end
+    -- Keep tracking an already raised fist through a brief downward swing.
+    if not guard and not (carrier and carrier.guard and now-carrier.guard<.25) then return end
+    for i,hand in pairs(points) do
+        local tip=vector(optional(e,"GetBonePos",knuckles[i]))
+        if tip and length(sub(tip,hand))<.16 then points[i]=tip end
+    end
+    return points,guard
+end
+
+local function fistSegment(point,side)
+    local label=side==1 and "poing droit" or "poing gauche"
+    if not point then return nil,"main indisponible" end
+    return {a=point,b=point,identity=label,radius=.065,fist=label},label
 end

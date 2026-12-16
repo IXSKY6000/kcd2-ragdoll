@@ -1,7 +1,7 @@
 -- One polling loop per session. Pending impact callbacks validate their live record.
 local mod = {version=VERSION, word=CODENAME, diagnostic=DIAGNOSTIC}
 FedhoriaKCD = mod
-local live, active, stats
+local live, active, stats, pickup
 local generation, nextScan, lastTime = 0,0,nil
 local warned = {}
 local bannerAt, lastNotice
@@ -39,8 +39,8 @@ end
 
 local function onContact(context,c,magnitude,parts,t,isPlayer)
     local who=isPlayer and "joueur" or "PNJ"
-    local info=string.format("Poussee %s | boule %d/%d | x%g | %.2f Ns",
-        who,c.index+1,parts,cfg.force,magnitude)
+    local sensor=c.fist or string.format("boule %d/%d",c.index+1,parts)
+    local info=string.format("Poussee %s | %s | x%g | %.2f Ns",who,sensor,cfg.force,magnitude)
     if c.motion then info=info.." | "..c.motion end
     local v,pos=c.velocity,c.point
     context.lastPush=string.format("%s | %s | partie %d | point=(%.3f,%.3f,%.3f) | v=(%.2f,%.2f,%.2f)",
@@ -140,10 +140,26 @@ local function nowSeconds()
     return System.GetCurrTime and System.GetCurrTime() or _time
 end
 
+local function beginPickup(body,user)
+    local hero=player or g_localActor
+    if FedhoriaKCD~=mod or cfg.actif==0 or not hero or not user or user.id~=hero.id
+        or not body or not body.actor or not body.id or body.id==hero.id or carrying(hero) then return end
+    if pickup and pickup.changed then
+        -- A second pickup can arrive during the previous drop grace period.
+        if pickup.id==body.id then pickup.drop=nil return end
+        finishPickup(pickup,log)
+    end
+    pickup=pickupState(body,hero,nowSeconds())
+    ctx.pickup=true
+    active[body.id],live[body.id]=nil,nil
+    releaseAll(ctx)
+    log("Prise | contacts suspendus")
+end
+
 -- Key records by entity ID. Some engine queries return different Lua tables
 -- for the same NPC. Never arm on a corpse first seen after loading a save.
 local function observe(e,now,fresh,stage)
-    if excluded(e) or active[e.id] then return end
+    if excluded(e) or active[e.id] or (pickup and pickup.id==e.id) then return end
     local id=e.id
     local state,hp,source=life(e)
     local old=live[id]
@@ -186,7 +202,7 @@ local function beforeHit(hit)
     local hero=player or g_localActor
     if not hit or not hero or cfg.actif==0 or FedhoriaKCD~=mod then return end
     local id=type(hit.target)=="table" and hit.target.id or hit.targetId
-    if not id then return end
+    if not id or (pickup and pickup.id==id) then return end
     if cfg.contact==1 and cfg.force>2 then
         local shooter=hit.shooterId or (type(hit.shooter)=="table" and hit.shooter.id)
         local pos=vector(hit.pos)
@@ -248,6 +264,7 @@ local function listenHits()
 end
 
 local function scan(hero,now)
+    listenPickup(beginPickup,warn)
     local fresh={}
     ctx.near={}
     local function collect(list)
@@ -350,12 +367,13 @@ end
 
 local function tick()
     local hero=player or g_localActor
+    local now=nowSeconds()
+    if hero and pickup then pickup=updatePickup(pickup,hero,now,log) end
     if cfg.actif==0 or not hero then
         releaseAll(ctx)
         live,active,ctx={},{},newContacts(reportMotion)
         return 400
     end
-    local now=nowSeconds()
     if lastTime and (now<lastTime or now-lastTime>0.5) then reset() end
     lastTime=now
     if not bannerAt then bannerAt=now+0.75 end
@@ -375,6 +393,14 @@ local function tick()
     else
         poll(now)
     end
+    if not pickup and carrying(hero) and cfg.mort==2 then
+        local body=linkedCorpse(ctx,hero)
+        if body then
+            pickup=pickupState(body,hero,now)
+            active[body.id],live[body.id]=nil,nil
+        end
+    end
+    ctx.pickup=pickup~=nil
     for id,s in pairs(active) do
         local ok,keep=pcall(advance,id,s,now)
         if not ok then warn("simulation",keep) end
@@ -395,8 +421,10 @@ function mod.start()
     local session=generation
     bannerAt=nil
     cfg.tout=0 -- Never carry the broad diagnostic over a game load.
+    pickup=nil
     reset()
     listenHits()
+    listenPickup(beginPickup,warn)
     local function loop()
         if session~=generation then return end
         if FedhoriaKCD~=mod then releaseAll(ctx) return end

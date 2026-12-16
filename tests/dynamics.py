@@ -71,8 +71,9 @@ def model(proxy="", crate=False):
 def simulate(package, sign, mode, period, reach, width):
     # Let the target settle before introducing the moving object.
     crate=mode in ("crate","all")
-    strong=mode in ("launch","fresh")
-    fresh=mode=="fresh"
+    default=mode in ("ground5","fresh5")
+    strong=default or mode in ("launch","fresh")
+    fresh=mode in ("fresh","fresh5")
     m=model(crate=crate)
     d=mj.MjData(m)
     half=np.sqrt(.5)
@@ -134,8 +135,8 @@ def simulate(package, sign, mode, period, reach, width):
     g.report=logs.append
     lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
-    if not strong:
-        g.FedhoriaKCD.set("force",1)
+    if not default:
+        g.FedhoriaKCD.set("force",10 if strong else 1)
     if crate:
         lua.execute("""
             npc={id=2,class="BasicEntity",GetMass=function() return 1 end}
@@ -251,11 +252,16 @@ def simulate(package, sign, mode, period, reach, width):
     if strong:
         shift=sign*(d.subtree_com[pelvis,1]-origin[1])
         print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m")
-        assert len(launches)==1 and not impulses,(logs,launches,impulses)
-        assert np.allclose(launches[0],[0,6*sign,0]),launches
-        assert any("Vecteur 3D" in msg for msg in logs),logs
+        assert len(launches)==1,(logs,launches,impulses)
+        if default:
+            assert len(impulses)==1 and impulses[0]<=12,(logs,impulses)
+            assert np.allclose(launches[0],[0,2.25*sign,0]),launches
+            assert any("x5" in msg for msg in logs) and shift>.05,(shift,logs)
+        else:
+            assert not impulses and np.allclose(launches[0],[0,6*sign,0]),launches
+            assert any("Vecteur 3D" in msg for msg in logs),logs
+            assert shift>1.0,(shift,logs)
         assert any("Deplacement horizontal" in msg for msg in logs),logs
-        assert shift>1.0,(shift,logs)
         return
     print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s impulses={impulses} target shift={peak:.3f}m")
     if mode in ("touch","slow","all","double"):
@@ -275,6 +281,6 @@ if __name__=="__main__":
     package=build(False,flat=True)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh"):
+            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5"):
                 for reach,width in [(.85,.09),(.686,.06)]:
                     simulate(package,sign,mode,period,reach,width)

@@ -128,6 +128,10 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
     for id,c in pairs(choices) do
         local body=System.GetEntity(id)
         local kind,mass=targetKind(body)
+        if p.fist then
+            c.fist=p.fist
+            c.source=p.fist.." "..c.source
+        end
         if kind and kind~="objet" and cfg.force==10 and body.id==id and not latched[id] then
             latched[id]=true
             ctx.hits[id]=nil

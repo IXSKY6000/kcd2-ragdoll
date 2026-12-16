@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>RAISIN - Poussée guidée par le vecteur 3D de chaque sphère.</description>
+    <description>GOYAVE - Poings, portage et poussée 3D réglée sur x5.</description>
     <author>IXSKY6000</author>
-    <version>0.19.0</version>
+    <version>0.20.0</version>
   </info>
 </kcd_mod>

@@ -58,25 +58,36 @@ local function holder(ctx,e,hero,now,onContact)
     if yes(optional(e.actor,"IsDead")) or yes(optional(e.actor,"IsUnconscious")) then return end
     local carrier=ctx.holders[e.id]
     local drawn=yes(optional(e.human,"IsWeaponDrawn"))
+    -- Most idle NPCs do not need any hand or bone queries.
+    if not isPlayer and not drawn and not carrier and not yes(optional(e.soul,"IsInCombatMode")) then return end
+    local main,off=handItem(e,0),handItem(e,1)
+    local fists,guard
+    if not main and not off then fists,guard=fistPose(e,root,drawn,carrier,now) end
     -- Short render-state transitions can hide the draw flag during an
     -- animation. Never create a shape from the grace period alone.
-    if not drawn and (not carrier or now-carrier.lastDraw>grace) then
+    if not fists and not drawn and (not carrier or not carrier.lastDraw or now-carrier.lastDraw>grace) then
         if isPlayer then ctx.detail="objet range ou etat indisponible" end
         return
     end
     carrier=carrier or {{},{}}
-    if drawn then carrier.lastDraw=now end
+    if fists then
+        carrier.lastDraw=nil
+        if guard then carrier.guard=now end
+    else
+        carrier.guard=nil
+        if drawn then carrier.lastDraw=now end
+    end
     ctx.holders[e.id]=carrier
     carrier.seen=now
     local modes={}
-    local main=handItem(e,0)
-    local off=handItem(e,1)
     if main==off then off=nil end -- One object can occupy both hands.
     local hands={main,off}
     for i,slot in ipairs(slots) do
         local state=carrier[i]
         local seg,mode=heldSegment(e,root,hands[i],state,now,i)
-        if not drawn and seg then
+        if fists then
+            seg,mode=fistSegment(fists[i],i)
+        elseif not drawn and seg then
             if state.proxy and state.proxy.identity==seg.identity then
                 seg.passive=true
             else
@@ -100,9 +111,9 @@ end
 
 local function contacts(ctx,hero,live,now,onContact,warn)
     local carry=carrying(hero)
-    if cfg.contact==0 or carry then
+    if cfg.contact==0 or carry or ctx.pickup then
         releaseAll(ctx)
-        ctx.detail=carry and "portage | contacts suspendus" or "contacts desactives"
+        ctx.detail=(carry or ctx.pickup) and "portage | contacts suspendus" or "contacts desactives"
         return false
     end
     ctx.warn,ctx.ready,ctx.detail=warn,0,"suivi inactif"

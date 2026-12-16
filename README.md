@@ -1,18 +1,20 @@
-# Fedhoria KCD · RAISIN 0.19.0 pour Kingdom Come: Deliverance II sur PC
+# Fedhoria KCD · GOYAVE 0.20.0 pour Kingdom Come: Deliverance II sur PC
 
-**[Télécharger RAISIN Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/raisin-0.19.0/downloads/0.19.0/standard/fedhoria_kcd.zip)**
+**[Télécharger GOYAVE Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/goyave-0.20.0/downloads/0.20.0/standard/fedhoria_kcd.zip)**
 
-**À ×10, la projection suit le mouvement 3D de la boule au contact.** Le mod mémorise le vecteur de déplacement de cette boule avant le délai de 150 ms. Il conserve les proportions de X, Y et Z, y compris pour un geste descendant. Un geste horizontal donne une composante verticale nulle.
+**La force est réglée sur ×5 dès le démarrage.** Les messages de diagnostic et les boules restent visibles. Tape `fed_set force 10` pour retrouver la projection maximale de RAISIN et `fed_set force 5` pour revenir au réglage de GOYAVE.
 
-Le réglage par défaut conserve une vitesse de projection de 6 m/s. Le mod demande au moteur de l’appliquer au corps entier avec `SetVelocity`. En cas de refus explicite ou de fonction absente, l’impulsion centrale de secours de 240 N·s suit la même direction. Sans mouvement mesuré, le mod ne déclenche aucune poussée.
+**À mains nues**, lève les poings. Chaque main porte une boule passive de 6,5 cm de rayon, centrée sur les articulations des doigts ou sur la main si la position des doigts est indisponible. Le mod reconnaît la garde grâce à la hauteur des mains par rapport aux hanches ou à l’état de combat. Il garde brièvement le suivi pendant un geste descendant. La direction de chaque poussée vient du déplacement 3D de la boule en contact.
+
+**Pour vérifier le portage**, ramasse un corps une fois au sol, marche puis repose-le. Le mod suspend les capteurs et annule les poussées en attente dès le début du ramassage. Si le jeu confirme le portage et que le corps est encore en ragdoll, le mode direct demande à l’acteur de quitter temporairement ce profil. Après la dépose, le mod vérifie que le jeu a repris la physique. Cette correction reste à confirmer dans KCD II.
 
 **Le passage direct en ragdoll est activé par défaut.** Dès que le jeu signale la mort ou que le mod mesure le passage de PV positifs à zéro, le mod tente de couper la réaction et de donner la main à la physique du personnage. Standard conserve les réactions aux coups non mortels.
 
 ### Vérifier la chute
 
-1. Vérifie le message **Fedhoria RAISIN 0.19.0 Standard**. Pour isoler la chute, tape `fed_set force 0` avant un nouvel essai. Les sphères restent visibles.
+1. Vérifie le message **Fedhoria GOYAVE 0.20.0 Standard**. Pour isoler la chute, tape `fed_set force 0` avant un nouvel essai. Les sphères restent visibles.
 2. Surveille le message de chute. `0 PV` signale le passage à zéro. `IsDead` indique que le jeu a déclaré le PNJ mort. Le message `ragdoll confirme` signifie que le jeu a renvoyé ce profil après la demande. `ragdoll natif` indique que le profil était déjà actif. Avec `ragdoll demande`, vérifie le second message `profil ...` environ 0,2 seconde après la chute.
-3. Rétablis la projection avec `fed_set force 10`. Une rotation peut aussi venir de la physique du jeu ou de l'impulsion d'une sphère. Le profil seul ne prouve pas qu'aucune image d'animation n'est passée avant la détection.
+3. Rétablis la projection avec `fed_set force 5`. Une rotation peut aussi venir de la physique du jeu ou de l'impulsion d'une sphère. Le profil seul ne prouve pas qu'aucune image d'animation n'est passée avant la détection.
 
 | Commande | Effet pour les prochaines chutes |
 | --- | --- |
@@ -20,7 +22,7 @@ Le réglage par défaut conserve une vitesse de projection de 6 m/s. Le mod dema
 | `fed_set mort 1` | Interruption de la réaction comme dans COCO, à essayer si le portage pose problème |
 | `fed_set mort 0` | Réactions de mort du jeu |
 
-Les sphères suivent l’objet tenu et traversent les corps sans bloquer le mouvement. À ×10, chaque contact validé déclenche une seule projection du corps entier.
+Les sphères suivent les poings ou l’objet tenu et traversent les corps sans bloquer le mouvement. À ×10, chaque contact validé déclenche une seule projection du corps entier.
 
 ### Régler la poussée en jeu
 
@@ -29,8 +31,8 @@ Les sphères suivent l’objet tenu et traversent les corps sans bloquer le mouv
 | `fed_set force 1` | Poussée locale simple |
 | `fed_set force 0.5` | Divise la poussée par deux |
 | `fed_set force 2` | Double la poussée locale dans la limite du plafond |
-| `fed_set force 5` | Ajoute une projection intermédiaire du corps entier |
-| `fed_set force 10` | Projection 3D activée par défaut |
+| `fed_set force 5` | Poussée locale et projection intermédiaire, réglage par défaut |
+| `fed_set force 10` | Projection maximale du corps entier |
 | `fed_set force 0` | Coupe les poussées et conserve le suivi |
 | `fed_set visible 0` / `fed_set visible 1` | Masque ou affiche les sphères |
 | `fed_os` | Affiche le suivi des deux mains et écrit les détails de la dernière poussée dans la console et le journal |
@@ -59,10 +61,10 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 
 ## Vérifier une poussée
 
-1. Vérifie le message **Fedhoria RAISIN 0.19.0 Standard** et déplace les boules contre le corps.
-2. Le message `Vecteur 3D | boule 6 | surface | SetVelocity | (3.60,0.00,-4.80)` indique la boule, le mode de détection, la fonction appelée et le vecteur demandé en m/s. Une troisième valeur négative correspond à un mouvement vers le bas. À la mort, la mention `passage` indique une trajectoire récente près du PNJ, utilisée quand la collision disparaît pendant la chute. Cette estimation peut aussi accepter un geste passé tout près du corps.
-3. Vérifie ensuite `Deplacement horizontal ... m | dz ... m | x10`. Le champ `dz` indique la variation de hauteur. Le jeu peut ignorer la demande. Les 16 simulations de gestes horizontaux à ×10 ont donné 2,35 à 4,18 m de déplacement horizontal. La distance dans KCD II reste à vérifier.
-4. Si nécessaire, `fed_status` donne le nombre de contacts et de poussées. `fed_os` affiche le détail dans la console et le journal.
+1. Vérifie le message **Fedhoria GOYAVE 0.20.0 Standard** et tape `fed_status` pour voir la force active.
+2. À mains nues, tape `fed_os` en garde. La console indique `poing droit` et `poing gauche`. Un contact peut afficher `Poussee joueur | poing droit | x5`. Les messages indiquent les demandes envoyées au moteur.
+3. À ×10, `Vecteur 3D` donne les composantes X, Y et Z de la vitesse demandée, en m/s. Le mod mémorise le vecteur au contact pour appliquer la projection après 150 ms. La vitesse demandée est de 6 m/s en suivant la direction de la boule.
+4. Le message `Deplacement horizontal` indique la distance mesurée sur le plan horizontal et `dz` la variation de hauteur.
 
 ### Comment la poussée est calculée
 
@@ -75,7 +77,7 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 
 ### Chute, portage et autres réglages
 
-Le mode CORPS accepte les acteurs morts, inconscients, à zéro PV ou en ragdoll, ainsi que les entités `DeadBody`. Le mode TOUT ajoute les objets mobiles. Le joueur, les PNJ debout en état normal, les objets en main du porteur et les corps attachés restent exclus. Quand le joueur porte un corps, le script retire les capteurs. Il reprend le suivi après la dépose.
+Le mode CORPS accepte les acteurs morts, inconscients, à zéro PV ou en ragdoll, ainsi que les entités `DeadBody`. Le mode TOUT ajoute les objets mobiles. Le joueur, les PNJ debout en état normal, les objets en main du porteur et les corps attachés restent exclus. Le script identifie le corps par l’action de ramassage ou par un lien avec le joueur. Les lignes `Prise`, `Portage` et `Depose` dans le journal permettent de suivre l’intervention. Le script ne modifie pas le profil des personnages inconscients pendant le portage.
 
 En mode direct, le script vérifie les PV avant et après le traitement du coup par le jeu (`OnHit`). Il effectue aussi un contrôle différé pour les mises à jour tardives et surveille les PNJ proches indépendamment des coups. La ligne `Chute` dans `kcd.log` donne le moment de la détection, les PV et le profil initial.
 
@@ -89,7 +91,7 @@ Sur une nouvelle mort, le script tente de terminer la réaction en cours. Si le 
 | `contact` | 1 | 0 retire les capteurs en conservant la gestion de la mort |
 | `pnj` | 1 | 0 limite le suivi au joueur |
 | `mort` | 2 | 2 pour le passage direct, 1 pour COCO, 0 pour les réactions du jeu |
-| `force` | 10 | Intensité de 0 à 10, projection au-dessus de 2 |
+| `force` | 5 | Intensité de 0 à 10, projection au-dessus de 2 |
 | `visible` | 1 | 0 masque les capteurs sans interrompre les mesures |
 | `tout` | 0 | 1 étend le test aux objets mobiles |
 | `longueur` | 0.85 | Longueur estimée en mètres, de 0.2 à 1.6 |
@@ -106,9 +108,9 @@ python3 tests/run.py lua5.1
 python3 tests/dynamics.py
 ```
 
-Les ZIP pour « Extraire tout » se trouvent dans `dist/0.19.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 75 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
+Les ZIP pour « Extraire tout » se trouvent dans `dist/0.20.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 81 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
 
-Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8, le test facultatif `tests/dynamics.py` exécute 80 simulations sur mannequin articulé et caisse mobile. Les capteurs ont des masques physiques nuls. Le simulateur applique les impulsions locales et les vitesses d’ensemble demandées par le Lua du ZIP Standard. Il mesure le déplacement horizontal du centre de masse du mannequin, au sol ou en début de chute. Les essais couvrent les deux côtés, deux tailles, plusieurs vitesses, deux fréquences, le multiplicateur, les passages sans contact et le mode TOUT. Ils ne valident pas les fonctions de KCD II en jeu.
+Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8, le test facultatif `tests/dynamics.py` exécute 96 simulations sur mannequin articulé et caisse mobile. Les capteurs ont des masques physiques nuls. Le simulateur applique les impulsions locales et les vitesses d’ensemble demandées par le Lua du ZIP Standard. Il mesure le déplacement horizontal du centre de masse du mannequin, au sol ou en début de chute. Les essais couvrent les deux côtés, deux tailles, plusieurs vitesses, deux fréquences, le multiplicateur, les passages sans contact et le mode TOUT. Ils ne valident pas les fonctions de KCD II en jeu.
 
 ## Crédits et références
 
@@ -119,6 +121,7 @@ Le projet s’inspire de *Fedhoria* pour Garry’s Mod, version de 2021 fournie 
 - [Référence CryEngine pour les appels de physique](https://github.com/ValtoGameEngines/CryEngine)
 - [Points d’attache de KCD II](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/Libs/Tables/item/attachment_slot.xml)
 - [Documentation des intersections physiques en Lua](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/script_bind_2025_01_14/CScriptBindEntity__CheckCollisions@IFunctionHandler__.html)
+- [Action de ramassage des PNJ](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/Scripts/Scripts/Entities/AI/Shared/BasicAIActions.lua)
 - [État de portage dans KCD II](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/script_bind_2025_01_14/C_ScriptBindActor__IsCarryingCorpse@IFunctionHandler__.html)
 - [Fin de la réaction en cours](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/script_bind_2025_01_14/CScriptBindHitDeathReactions__EndCurrentReaction@IFunctionHandler__.html)
 - [Documentation de la fonction AddImpulse](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/script_bind_2025_01_14/CScriptBindEntity__AddImpulse@IFunctionHandler__.html)

@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("RAISIN 0.19.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("GOYAVE 0.20.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="RAISIN")
-    local label="Fedhoria RAISIN 0.19.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="GOYAVE")
+    local label="Fedhoria GOYAVE 0.20.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -541,7 +541,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     game:cmd("params")
     assert(table.concat(game.messages," "):match("fed_set.*contact=1.*longueur=0.85"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=10 longueur=0.85 visible=1 axe=3 inverse=0 mort=2 tout=0"))
+    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=5 longueur=0.85 visible=1 axe=3 inverse=0 mort=2 tout=0"))
     set("pnj","0.5")
     set("longueur","9")
     set("unknown","0")
@@ -583,9 +583,9 @@ local function equip(e,side)
 end
 
 local installPhysics=assert(loadfile(arg[4]))()
-local function scene(owner,side,defaultForce)
+local function scene(owner,side,maximum)
     local game=world()
-    if not defaultForce then game.FedhoriaKCD.set("force",1) end
+    game.FedhoriaKCD.set("force",maximum and 10 or 1)
     local body=game:npc(2)
     body.dead=true
     lie(body)
@@ -1423,7 +1423,7 @@ check("x9 never projects living actors, the player or props in diagnostic mode",
     assert(count==10 and #b.launches==0 and #b.pushes==0)
 end)
 
-check("3D projection at default gain waits for 150 ms then uses the moving sphere direction once",function()
+check("3D projection at x10 waits for 150 ms then uses the moving sphere direction once",function()
     for _,side in ipairs({1,-1}) do
         local g,e,b=scene(nil,nil,true)
         g:wait(.12)
@@ -1540,5 +1540,160 @@ check("the delayed impulse fallback follows the sphere even when hit.dir disagre
     near(dir.x,0)
     near(dir.y,.6)
     near(dir.z,-.8)
+end)
+local function bareHands()
+    local g,e,b,obj=scene()
+    g:cmd("reset")
+    local empty=handle("0000000000000000")
+    e.item,e.drawn=empty,false
+    function e.human:GetItemInHand(i) return i==0 and e.item or empty end
+    -- First guard pose logged by FRAISE, relative to Hips.
+    local pose={Hips=v(0,0,.92),RightHand=v(.294,-.241,1.408),LeftHand=v(.595,.006,1.466),
+        RightHandMiddle1=v(.336,-.24,1.428),LeftHandMiddle1=v(.641,.01,1.466)}
+    function e:GetBonePos(name) return pose[name] end
+    return g,e,b,pose,obj
+end
+
+check("empty KCD handles and raised hands create one passive sphere on each set of knuckles at x5",function()
+    local g,e,b,p=bareHands()
+    g:wait(.12)
+    assert(g.spawns==2 and g.lookups==0 and g:cmd("status"):find("force=5.00"))
+    local r,l=g.entities[51],g.entities[52]
+    for _,obj in ipairs({r,l}) do
+        assert(obj and obj.slots[0] and not obj.slots[1] and obj.passive and obj.gate==0)
+        near(obj.slots[0].scale,.13)
+        near(obj.slots[0].pos.y,0)
+    end
+    near(r.pos.x,p.RightHandMiddle1.x)
+    near(l.pos.z,p.LeftHandMiddle1.z)
+    assert(g:cmd("os"):find("poing droit.*poing gauche"))
+    g.FedhoriaKCD.set("visible",0)
+    g:wait(.04)
+    assert(r.slots[0].visible==0 and l.slots[0].visible==0 and g.spawns==2)
+    assert(#b.launches+#b.pushes==0)
+end)
+
+check("each fist uses its own XYZ travel, closest real point and no held item ID",function()
+    for _,side in ipairs({"Right","Left"}) do
+        local g,e,b,p=bareHands()
+        local key=side.."HandMiddle1"
+        local sign=side=="Right" and 1 or -1
+        g:wait(.12)
+        local old=p[key]
+        local point=v(old.x+.024*sign,old.y,old.z-.032)
+        p[key]=point
+        g:overlapBody(0,14,point)
+        g:wait(.02)
+        assert(#b.launches==1 and #b.pushes==1 and b.pushes[1].part==14)
+        near(b.pushes[1].dir.x,.6*sign)
+        near(b.pushes[1].dir.z,-.8)
+        near(b.pushes[1].pos.x,point.x)
+        near(b.launches[1].x,2.25*.6*sign)
+        near(b.launches[1].z,-2.25*.8)
+        assert(g:cmd("os"):find(sign==1 and "poing droit surface" or "poing gauche surface"))
+    end
+end)
+
+check("idle hands, combat fallback, downstroke, equipped object and carry have separate lifecycles",function()
+    local g,e,b,p=bareHands()
+    p.RightHandMiddle1,p.LeftHandMiddle1=nil,nil
+    p.RightHand,p.LeftHand=v(.2,0,.944),v(-.2,.3,.946)
+    g:wait(.16)
+    assert(g.spawns==0)
+    local combat=true
+    e.soul={IsInCombatMode=function() return combat end}
+    g:wait(.16)
+    assert(g.spawns==2)
+    near(g.entities[51].pos.x,.2)
+    combat=false
+    g:wait(.07)
+    assert(g.removed==0)
+    g:wait(.26)
+    assert(g.removed==2)
+    e.drawn=true
+    g:wait(.15)
+    assert(g.spawns==4)
+    e.item="different"
+    g:wait(.04)
+    assert(g.removed==4 and g.spawns==5 and g.proxy.slots[1])
+    e.item=nil
+    g:wait(.04)
+    assert(g.spawns==7 and g.removed==5)
+    e.actor={IsCarryingCorpse=function() return true end}
+    g:wait(.04)
+    assert(g.removed==7 and g:cmd("os"):find("portage"))
+end)
+
+local function grabScene()
+    local g,e,b=scene(nil,nil,true)
+    local state={held=false,calls=0,profiles={},updates={}}
+    e.actor={IsCarryingCorpse=function() return state.held end}
+    function b.actor:SetPhysicalizationProfile(name)
+        state.profiles[#state.profiles+1]=name
+        b.profile=name
+    end
+    function b:ForceCharacterUpdate(slot,flag)
+        assert(slot==0)
+        state.updates[#state.updates+1]=flag
+    end
+    g.BasicAIActions={OnGrabCorpse=function(target,user,slot)
+        assert(target==b and user==e and slot==3)
+        state.calls=state.calls+1
+        return nil,"original",slot
+    end}
+    g:wait(.12)
+    return g,e,b,state
+end
+check("player pickup cancels a queued projection before the carry flag and hands off a persistent ragdoll once",function()
+    local g,e,b,s=grabScene()
+    g:overlapBody()
+    e.base.x=e.base.x+.045
+    g:wait(.02)
+    local a,original,slot=g.BasicAIActions.OnGrabCorpse(b,e,3)
+    assert(a==nil and original=="original" and slot==3 and s.calls==1)
+    assert(g.removed==1)
+    g:wait(.3)
+    assert(#b.launches==0 and #s.profiles==0)
+    s.held=true
+    g:wait(.9)
+    assert(#s.profiles==1 and s.profiles[1]=="unragdoll" and s.updates[1]==true)
+    assert(g.spawns==1 and b.stops==0)
+    s.held=false
+    g.hits={}
+    g:wait(.18)
+    assert(#s.profiles==1)
+    g:wait(.55)
+    assert(#s.profiles==2 and s.profiles[2]=="ragdoll" and s.updates[2]==false)
+    assert(g.spawns==2 and #b.launches==0 and #b.pushes==0 and b.stops==0)
+end)
+check("refused, KO, native, reloaded and disabled pickups never force a new physics profile",function()
+    for _,case in ipairs({"refused","KO","native","reload","disabled","mode1","live"}) do
+        local g,e,b,s=grabScene()
+        g.BasicAIActions.OnGrabCorpse(b,e,3)
+        if case=="KO" then b.out=true
+        elseif case=="native" then b.profile="unragdoll"
+        elseif case=="reload" then g.restart()
+        elseif case=="disabled" then g:cmd("toggle")
+        elseif case=="mode1" then g.FedhoriaKCD.set("mort",1)
+        elseif case=="live" then b.dead=false end
+        s.held=case~="refused"
+        g:wait(3.4)
+        s.held=false
+        g:wait(.7)
+        assert(#s.profiles==0 and b.stops==0 and s.calls==1,case)
+    end
+end)
+check("a confirmed linked body can be handed off without a callback and respects the native drop",function()
+    local g,e,b,s=grabScene()
+    local other=g:npc(5)
+    instrument(other,"ragdoll")
+    other.dead=true
+    function b:GetParent() return s.held and e or nil end
+    s.held=true
+    g:wait(.55)
+    assert(#s.profiles==1 and b.profile=="unragdoll" and other.requests==0)
+    s.held,b.profile=false,"ragdoll"
+    g:wait(.65)
+    assert(#s.profiles==1 and other.requests==0 and s.updates[2]==false)
 end)
 print(total.." tests passed")
