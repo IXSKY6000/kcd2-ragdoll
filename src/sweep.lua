@@ -100,3 +100,35 @@ local function extraContacts(ctx,p,owner,centers,prev,dt,now,choices,visit)
     end
     if moving then p.recent={a=prev,b=centers,dt=dt,at=now} end
 end
+
+-- At death the living collider can disappear before the ragdoll exists.
+-- Cache a sphere pass through the NPC's position across that gap. Do not
+-- rely on a second engine contact or on the held model staying visible.
+local function deathPass(ctx,body,now)
+    local root=vector(optional(body,"GetWorldPos"))
+    if not root then return end
+    local hit=ctx.hits[body.id]
+    local best
+    for owner,carrier in pairs(ctx.holders) do
+        if owner~=body.id and (not hit or hit.owner==owner) then
+            for _,state in ipairs(carrier) do
+                local p=state.proxy
+                local r=p and p.recent
+                if r and now>=r.at and now-r.at<=.18 then
+                    for i=0,p.parts-1 do
+                        local a,b=r.a[i],r.b[i]
+                        local point=hit and hit.point or vec(root.x,root.y,clamp(b.z,root.z-.15,root.z+1.85))
+                        local d=closest(a,b,point)
+                        local v=mul(sub(b,a),1/r.dt)
+                        local speed=length(v)
+                        if d<=(p.radius+(hit and .19 or .32))^2 and speed>=.6
+                            and (not best or speed>best.speed) then
+                            best={index=i,velocity=v,speed=speed,source="passage"}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end

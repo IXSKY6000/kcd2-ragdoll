@@ -68,14 +68,51 @@ local function launch(ctx,body,owner,c,now)
     return true
 end
 
+-- Unchanged motion from 0.3.0 TEST (2fe50f1). The contacting sphere
+-- supplies the lateral unit vector in place of the character's right axis.
+local function testMotion(e,s)
+    local v=add(mul(s.right,2.4),vec(0,0,5.5))
+    if request(e,"SetVelocity",v) then return "SetVelocity" end
+    if request(e,"AddImpulse",-1,zero,unit(v),240) then return "AddImpulse" end
+    return "indisponible"
+end
+
+local function queueTest(ctx,body,c,now)
+    local horizontal=flat(c.velocity)
+    if length(horizontal)<.01 then
+        local front=vector(optional(body,"GetDirectionVector")) or vec(0,1,0)
+        horizontal=vec(front.y,-front.x,0)
+    end
+    local start=ctx.falls[body.id] or now
+    ctx.flights[body.id]={at=now,due=start+.15,right=unit(horizontal,vec(1,0,0)),
+        class=body.class,force=10,index=c.index,source=c.source,stage=3}
+    ctx.cooldown[body.id]=now+.55
+end
+
 -- Some bindings return nil even if physics was not ready. Check actual
 -- movement over several ticks before a bounded fallback, never stack launches.
 local function followLaunch(ctx,id,s,now)
     local age=now-s.at
     if age<0 or age>1.8 or cfg.force~=s.force then return false end
-    if s.stage==3 and age<1.25 then return true end
+    if not s.due and s.stage==3 and age<1.25 then return true end
     local body=System.GetEntity(id)
     if not body or body.id~=id or body.class~=s.class or not bodyKind(body) then return false end
+    if s.due then
+        if age>.35 then return false end
+        if now<s.due then return true end
+        s.due=nil
+        s.at=now
+        s.origin=vector(optional(body,"GetCenterOfMassPos"))
+        s.field=s.origin and "GetCenterOfMassPos" or "GetWorldPos"
+        s.origin=s.origin or vector(optional(body,s.field))
+        request(body,"AwakePhysics",1)
+        local method=testMotion(body,s)
+        ctx.lastPush=string.format("TEST 0.3 | boule %d | %s | %s",s.index+1,s.source,method)
+        ctx.report(ctx.lastPush,true)
+        if method=="indisponible" then return false end
+        ctx.pushes=ctx.pushes+1
+        return true
+    end
     local pos=s.origin and vector(optional(body,s.field))
     local dist=pos and length(flat(sub(pos,s.origin)))
     if age>=1.25 then

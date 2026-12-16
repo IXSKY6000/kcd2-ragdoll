@@ -159,13 +159,16 @@ local function observe(e,now,fresh,stage)
     local crossed=hp and hp<=0 and old.hp and old.hp>0 and source==old.source
     if state~="dead" and not crossed then return end
     live[id]=nil
-    local s={start=now,time=now,crossed=crossed,source=source}
+    local s={start=now,time=now,crossed=crossed,source=source,session=ctx.flights}
     active[id]=s
     ctx.falls[id],ctx.near[id]=now,true
     stats.started=stats.started+1
     local before=profileOf(e.actor)
     local method
     method,s.verify=transition(e,before)
+    if cfg.contact==1 and cfg.force==10 and not ctx.cooldown[id] and bodyKind(e) then
+        s.pass=deathPass(ctx,e,now)
+    end
     local reason=crossed and "0 PV" or "IsDead"
     if not lastNotice or now-lastNotice>0.6 then
         s.showProfile=true
@@ -318,6 +321,17 @@ local function advance(id,s,now)
         if age<=0.080 then
             local result=verifyTransition(e)
             if result then log("Verification apres chute | "..result) end
+        end
+    end
+    -- Prefer a precise contact, but keep the last moving sphere when the
+    -- engine drops the collider between the hit and the new physics profile.
+    if cfg.contact==1 and cfg.force==10 and not ctx.cooldown[id] and age<=.25
+        and not carrying(player or g_localActor) and bodyKind(e) then
+        s.pass=s.pass or deathPass(ctx,e,now)
+        if age>=.15 and s.pass and s.session==ctx.flights then
+            queueTest(ctx,e,s.pass,now)
+            ctx.count=ctx.count+1
+            s.pass=nil
         end
     end
     if not s.measured and age>=0.19 then

@@ -1,16 +1,16 @@
-# Fedhoria KCD · PECHE 0.17.0 pour Kingdom Come: Deliverance II sur PC
+# Fedhoria KCD · CASSIS 0.18.0 pour Kingdom Come: Deliverance II sur PC
 
-**[Télécharger PECHE Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/peche-0.17.0/downloads/0.17.0/standard/fedhoria_kcd.zip)**
+**[Télécharger CASSIS Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/cassis-0.18.0/downloads/0.18.0/standard/fedhoria_kcd.zip)**
 
-**Tape `fed_set force 10` dans la console pour tester la projection.** La force reste à 1 au démarrage. À 10, un mouvement rapide vise environ 5 m de déplacement horizontal sur terrain dégagé. Les 16 simulations à cette puissance ont donné entre 4,51 et 5,42 m. Dans KCD II, la pente, les obstacles, la vitesse du geste et la physique du personnage peuvent modifier la distance.
+**La projection de la 0.3.0 TEST est active par défaut à ×10 dans CASSIS Standard.** Elle reprend la fonction `testMotion` du commit `2fe50f1`. Une boule en mouvement donne la direction horizontale. Le corps reçoit une vitesse de 2,4 m/s de côté et 5,5 m/s vers le haut, 150 ms après la mort ou le contact sur un corps au sol. Si `SetVelocity` est absent ou refuse, le script demande l’impulsion centrale de 240 N·s de la 0.3. Aucun ancien fichier de tables n’est repris.
 
 **Le passage direct en ragdoll est activé par défaut.** Dès que le jeu signale la mort ou que le mod mesure le passage de PV positifs à zéro, le mod tente de couper la réaction et de donner la main à la physique du personnage. Standard conserve les réactions aux coups non mortels.
 
 ### Vérifier la chute
 
-1. Vérifie le message **Fedhoria PECHE 0.17.0 Standard**. Pour isoler la chute, tape `fed_set force 0` avant un nouvel essai. Les sphères restent visibles.
+1. Vérifie le message **Fedhoria CASSIS 0.18.0 Standard**. Pour isoler la chute, tape `fed_set force 0` avant un nouvel essai. Les sphères restent visibles.
 2. Surveille le message de chute. `0 PV` signale le passage à zéro. `IsDead` indique que le jeu a déclaré le PNJ mort. Le message `ragdoll confirme` signifie que le jeu a renvoyé ce profil après la demande. `ragdoll natif` indique que le profil était déjà actif. Avec `ragdoll demande`, vérifie le second message `profil ...` environ 0,2 seconde après la chute.
-3. Rétablis les poussées avec `fed_set force 1`. Une rotation peut aussi venir de la physique du jeu ou de l'impulsion d'une sphère. Le profil seul ne prouve pas qu'aucune image d'animation n'est passée avant la détection.
+3. Rétablis la projection avec `fed_set force 10`. Une rotation peut aussi venir de la physique du jeu ou de l'impulsion d'une sphère. Le profil seul ne prouve pas qu'aucune image d'animation n'est passée avant la détection.
 
 | Commande | Effet pour les prochaines chutes |
 | --- | --- |
@@ -18,17 +18,17 @@
 | `fed_set mort 1` | Interruption de la réaction comme dans COCO, à essayer si le portage pose problème |
 | `fed_set mort 0` | Réactions de mort du jeu |
 
-Les sphères suivent l’objet tenu et traversent les corps sans bloquer le mouvement. Quand une sphère touche un corps, le mod demande une petite impulsion au point de contact dans le sens du mouvement de cette sphère.
+Les sphères suivent l’objet tenu et traversent les corps sans bloquer le mouvement. À ×10, chaque contact validé déclenche une seule projection du corps entier.
 
 ### Régler la poussée en jeu
 
 | Commande | Effet |
 | --- | --- |
-| `fed_set force 1` | Intensité par défaut |
+| `fed_set force 1` | Poussée locale simple |
 | `fed_set force 0.5` | Divise la poussée par deux |
 | `fed_set force 2` | Double la poussée locale dans la limite du plafond |
 | `fed_set force 5` | Ajoute une projection intermédiaire du corps entier |
-| `fed_set force 10` | Projection maximale avec mesure du déplacement |
+| `fed_set force 10` | Projection 0.3 TEST activée par défaut |
 | `fed_set force 0` | Coupe les poussées et conserve le suivi |
 | `fed_set visible 0` / `fed_set visible 1` | Masque ou affiche les sphères |
 | `fed_os` | Affiche le suivi des deux mains et écrit les détails de la dernière poussée dans la console et le journal |
@@ -57,10 +57,10 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 
 ## Vérifier une poussée
 
-1. Vérifie le message **Fedhoria PECHE 0.17.0 Standard** et tape `fed_set force 10`. À pied, sors l’épée. Les sphères s’affichent par défaut.
-2. Sur une zone plane et dégagée, fais passer les sphères d’un geste rapide contre un corps. `Poussee joueur | boule 6/12 | x10 | 12.00 Ns | SetVelocity 6.7 m/s` indique la sphère, le réglage, l’impulsion locale demandée et la projection demandée au moteur.
-3. Environ 1,25 seconde après le contact, `Deplacement horizontal ... m | x10` affiche la distance horizontale entre les deux relevés du centre de masse ou, à défaut, de la position de l’entité. Le corps peut encore glisser. Un résultat nul peut aussi venir d’une position que le jeu ne met pas à jour.
-4. Si rien ne se passe, tape `fed_status` puis `fed_os`. Le premier affiche le nombre de contacts et de poussées. Le second écrit dans la console et dans `kcd.log` le point de contact, le vecteur et la dernière mesure disponible. `surface` indique une intersection physique, `trajet` un rayon, `OnHit` un coup enregistré près d’une sphère et `squelette` une proximité estimée avec le corps.
+1. Vérifie le message **Fedhoria CASSIS 0.18.0 Standard** et déplace les boules contre le corps.
+2. Le message `TEST 0.3 | boule 6 | surface | SetVelocity` indique la boule, le mode de détection et la fonction appelée. À la mort, la mention `passage` indique une trajectoire récente près du PNJ, utilisée quand la collision disparaît pendant la chute. Cette estimation peut aussi accepter un geste passé tout près du corps.
+3. Vérifie ensuite `Deplacement horizontal ... m | x10`. Le jeu peut ignorer la demande. Les 16 simulations à ×10 ont donné 2,71 à 4,19 m horizontalement. La distance dans KCD II reste à vérifier.
+4. Si nécessaire, `fed_status` donne le nombre de contacts et de poussées. `fed_os` affiche le détail dans la console et le journal.
 
 ### Comment la poussée est calculée
 
@@ -68,9 +68,8 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 - La vitesse de chaque centre est la différence de ses positions dans le monde divisée par le temps écoulé. La rotation compte, même quand le milieu de l’objet ne bouge pas.
 - `CheckCollisions` fournit les identifiants des deux parties et le centre du contact. Le mod vérifie que le point correspond à la sphère. Si seul son numéro est disponible, il utilise son centre. Pour les mouvements rapides ou les données incomplètes, un rayon sur le trajet du centre peut repérer une intersection entre deux mesures. Un contact sans position exploitable ne produit aucune poussée.
 - Au-dessus de 2, le mod vérifie aussi les coups du porteur signalés par le jeu près du trajet d’une sphère. En dernier recours, il compare ce trajet à des zones approximatives autour des articulations. Ces zones peuvent déclencher une poussée légèrement avant le contact visuel.
-- L’impulsion locale suit la direction de la sphère au point de contact. Son intensité vaut **2,5 × vitesse de la sphère en m/s × force**, plafonnée à 35 N·s jusqu’à 2. Au-dessus de 2, la part locale est limitée à 12 N·s pour éviter une torsion excessive du membre pendant la projection. Les objets mobiles du mode TOUT conservent uniquement la poussée locale de LITCHI.
-- Au-dessus de 2, le mod réveille le corps et demande également une vitesse d’ensemble avec une légère composante verticale. La projection augmente progressivement jusqu’à 10 et atteint son maximum à partir de 1,2 m/s de déplacement de la sphère. Un geste presque vertical projette le corps en l’éloignant du porteur. Le réglage tient compte des 350 premières millisecondes d’une chute.
-- Si le corps reste immobile, le script peut réessayer avec `SetVelocityEx` puis une impulsion centrale. Il vérifie le mouvement, l’état du personnage et le portage avant chaque tentative. Les relances cessent après 300 ms au plus tard. Le délai entre deux contacts est de 400 ms pour les projections et de 120 ms pour les poussées locales.
+- Entre 0 et 2, la poussée locale est plafonnée à 35 N·s. Entre 2 et 10 exclus, le mode de PECHE conserve sa poussée locale plafonnée à 12 N·s et sa projection progressive. Les objets mobiles du mode TOUT conservent uniquement la poussée locale de LITCHI.
+- À 10, la projection de la 0.3 TEST remplace ces deux effets sur les corps. Si le déplacement de la boule est vertical, le mod reprend l’axe latéral du personnage. Le réglage à 10 privilégie le décollage visible.
 
 ### Chute, portage et autres réglages
 
@@ -88,7 +87,7 @@ Sur une nouvelle mort, le script tente de terminer la réaction en cours. Si le 
 | `contact` | 1 | 0 retire les capteurs en conservant la gestion de la mort |
 | `pnj` | 1 | 0 limite le suivi au joueur |
 | `mort` | 2 | 2 pour le passage direct, 1 pour COCO, 0 pour les réactions du jeu |
-| `force` | 1 | Intensité de 0 à 10, projection au-dessus de 2 |
+| `force` | 10 | Intensité de 0 à 10, projection au-dessus de 2 |
 | `visible` | 1 | 0 masque les capteurs sans interrompre les mesures |
 | `tout` | 0 | 1 étend le test aux objets mobiles |
 | `longueur` | 0.85 | Longueur estimée en mètres, de 0.2 à 1.6 |
@@ -105,7 +104,7 @@ python3 tests/run.py lua5.1
 python3 tests/dynamics.py
 ```
 
-Les ZIP pour « Extraire tout » se trouvent dans `dist/0.17.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 69 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
+Les ZIP pour « Extraire tout » se trouvent dans `dist/0.18.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 72 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
 
 Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8, le test facultatif `tests/dynamics.py` exécute 80 simulations sur mannequin articulé et caisse mobile. Les capteurs ont des masques physiques nuls. Le simulateur applique les impulsions locales et les vitesses d’ensemble demandées par le Lua du ZIP Standard. Il mesure le déplacement horizontal du centre de masse du mannequin, au sol ou en début de chute. Les essais couvrent les deux côtés, deux tailles, plusieurs vitesses, deux fréquences, le multiplicateur, les passages sans contact et le mode TOUT. Ils ne valident pas les fonctions de KCD II en jeu.
 

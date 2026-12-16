@@ -3,7 +3,7 @@ local parameters={
     {"actif",1,0,1,"Controleur 0 non, 1 oui",true},
     {"contact",1,0,1,"Suivi des capteurs et impulsions",true},
     {"pnj",1,0,1,"Inclure les objets tenus par les PNJ",true},
-    {"force",1,0,10,"0 arret, 1-2 local, au-dessus de 2 projection, 10 maximum"},
+    {"force",10,0,10,"0 arret, 1-2 local, au-dessus de 2 projection, 10 TEST 0.3"},
     {"longueur",0.85,0.2,1.6,"Longueur estimee en metres si les dimensions manquent"},
     {"visible",1,0,1,"Montrer les formes de test",true},
     {"axe",3,1,3,"Axe local estime 1 X, 2 Y, 3 Z",true},

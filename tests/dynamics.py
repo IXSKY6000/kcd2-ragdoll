@@ -134,6 +134,8 @@ def simulate(package, sign, mode, period, reach, width):
     g.report=logs.append
     lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
+    if not strong:
+        g.FedhoriaKCD.set("force",1)
     if crate:
         lua.execute("""
             npc={id=2,class="BasicEntity",GetMass=function() return 1 end}
@@ -146,7 +148,6 @@ def simulate(package, sign, mode, period, reach, width):
     if mode=="double":
         g.FedhoriaKCD.set("force",2)
     if strong:
-        g.FedhoriaKCD.set("force",10)
         g.fresh=fresh
         lua.execute("""
             function npc.actor:IsDead() return not fresh or time>=.16 end
@@ -250,9 +251,11 @@ def simulate(package, sign, mode, period, reach, width):
     if strong:
         shift=sign*(d.subtree_com[pelvis,1]-origin[1])
         print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m")
-        assert len(launches)==len(impulses)==1,(logs,launches,impulses)
+        assert len(launches)==1 and not impulses,(logs,launches,impulses)
+        assert np.allclose(launches[0],[0,2.4*sign,5.5]),launches
+        assert any("TEST 0.3" in msg for msg in logs),logs
         assert any("Deplacement horizontal" in msg for msg in logs),logs
-        assert 4.3<shift<5.7,(shift,logs)
+        assert shift>1.0,(shift,logs)
         return
     print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s impulses={impulses} target shift={peak:.3f}m")
     if mode in ("touch","slow","all","double"):

@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>PECHE - Ragdoll direct, projection et mesure du déplacement.</description>
+    <description>CASSIS - Projection de la version 0.3 TEST dirigée par les sphères.</description>
     <author>IXSKY6000</author>
-    <version>0.17.0</version>
+    <version>0.18.0</version>
   </info>
 </kcd_mod>

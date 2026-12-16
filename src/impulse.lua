@@ -128,7 +128,12 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
     for id,c in pairs(choices) do
         local body=System.GetEntity(id)
         local kind,mass=targetKind(body)
-        if kind and body.id==id and not latched[id] then
+        if kind and kind~="objet" and cfg.force==10 and body.id==id and not latched[id] then
+            latched[id]=true
+            ctx.hits[id]=nil
+            queueTest(ctx,body,c,now)
+            label="TEST 0.3 en attente"
+        elseif kind and body.id==id and not latched[id] then
             -- Cap the equivalent mass for very light props in fed_tout.
             local scale=math.min(2.5,mass or 2.5)
             local magnitude=math.min(35,scale*c.speed*cfg.force)
