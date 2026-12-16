@@ -19,7 +19,11 @@ end
 local function launchVelocity(c)
     local gain=(cfg.force-2)/8
     if cfg.force<10 then gain=gain*clamp(c.speed/1.2,.15,1) end
-    return mul(unit(c.velocity),6*gain)
+    local v=mul(unit(c.velocity),6*gain)
+    -- World Z only, after normalizing and scaling the measured motion.
+    -- Freeze the extra speed with the contact, including delayed launches.
+    v.z=v.z+cfg.levee
+    return v
 end
 
 local function centerImpulse(body,v)
@@ -27,6 +31,18 @@ local function centerImpulse(body,v)
     if type(mass)~="number" or not (mass>=25 and mass<=150) then mass=80 end
     -- A zero point asks CryEngine for an impulse without a lever arm.
     return request(body,"AddImpulse",-1,zero,unit(v),mass*length(v))
+end
+
+-- Local-only melee (up to x2) has no launch vector to adjust. Keep
+-- existing drift and apply the vertical change before the local impulse.
+local function liftBody(body)
+    local current=vector(optional(body,"GetVelocity"))
+    local up=vec(0,0,cfg.levee)
+    if current then
+        local v=add(current,up)
+        if request(body,"SetVelocity",v) or request(body,"SetVelocityEx",v,zero) then return true end
+    end
+    return centerImpulse(body,up)
 end
 
 local function propel(body,v,stage)
@@ -38,6 +54,7 @@ end
 
 local function launch(ctx,body,c,now)
     local v=launchVelocity(c)
+    if cfg.levee>0 and length(v)<=1e-5 then return end
     local pos=vector(optional(body,"GetCenterOfMassPos"))
     local field=pos and "GetCenterOfMassPos" or "GetWorldPos"
     pos=pos or vector(optional(body,field))
@@ -121,9 +138,12 @@ end
 
 -- Freeze the contact vector before the 0.3 delay. The holder may
 -- reverse direction, stop or disappear before the ragdoll is ready.
-local function project(body,v)
+local function project(body,v,lift)
     if request(body,"SetVelocity",v) then return "SetVelocity" end
-    if request(body,"AddImpulse",-1,zero,unit(v),240) then return "AddImpulse" end
+    -- At x10 the original 6 m/s maps to 240 Ns. Scale the resultant
+    -- impulse so adding lift never reduces its horizontal component.
+    local magnitude=lift>0 and 40*length(v) or 240
+    if request(body,"AddImpulse",-1,zero,unit(v),magnitude) then return "AddImpulse" end
     return "indisponible"
 end
 
@@ -133,7 +153,7 @@ local function queueProjection(ctx,body,c,now)
     local power=c.shot and cfg.projectile or cfg.force
     local velocity=c.shot and mul(c.direction,1.2*power) or launchVelocity(c)
     ctx.flights[body.id]={at=now,due=start+.15,v=velocity,
-        class=body.class,force=power,index=c.index,shot=c.shot,estimated=c.estimated,source=c.source,stage=3}
+        class=body.class,force=power,lift=c.shot and 0 or cfg.levee,index=c.index,shot=c.shot,estimated=c.estimated,source=c.source,stage=3}
     ctx.cooldown[body.id]=now+.55
 end
 
@@ -167,9 +187,10 @@ local function followLaunch(ctx,id,s,now)
                 s.force,s.shot,s.source,method,length(s.v))
             ctx.lastShot=ctx.lastPush
         else
-            method=project(body,s.v)
+            method=project(body,s.v,s.lift)
             ctx.lastPush=string.format("Vecteur 3D | boule %d | %s | %s | (%.2f,%.2f,%.2f)",
                 s.index+1,s.source,method,s.v.x,s.v.y,s.v.z)
+            if s.lift>0 then ctx.lastPush=ctx.lastPush.." | levee +"..s.lift.." m/s" end
         end
         ctx.report(ctx.lastPush,true)
         if method=="indisponible" then return false end

@@ -71,8 +71,9 @@ def model(proxy="", crate=False):
 def simulate(package, sign, mode, period, reach, width):
     # Let the target settle before introducing the moving object.
     crate=mode in ("crate","all")
-    default=mode in ("ground5","fresh5")
-    strong=default or mode in ("launch","fresh")
+    lift=1 if mode in ("lift5","lift10") else 0
+    default=mode in ("ground5","fresh5","lift5")
+    strong=default or mode in ("launch","fresh","lift10")
     fresh=mode in ("fresh","fresh5")
     m=model(crate=crate)
     d=mj.MjData(m)
@@ -135,6 +136,8 @@ def simulate(package, sign, mode, period, reach, width):
     g.report=logs.append
     lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
+    if lift:
+        g.FedhoriaKCD.set("levee",lift)
     if not default:
         g.FedhoriaKCD.set("force",10 if strong else 1)
     if crate:
@@ -222,6 +225,7 @@ def simulate(package, sign, mode, period, reach, width):
     g.receive=impulse
     lua.execute("function npc:AddImpulse(...) receive(...) end")
     travel=[]
+    heights=[]
     for step in range(1,int((2.1 if strong else 1.05)/period)):
         g.time=step*period
         if mode!="still":
@@ -248,17 +252,23 @@ def simulate(package, sign, mode, period, reach, width):
         pending.clear()
         mj.mj_step(m,d,nstep=round(period/m.opt.timestep)-1)
         travel.append(sign*(d.body(wrist).xpos[1]-initial[1]))
+        if lift:
+            heights.append(d.subtree_com[pelvis,2]-origin[2])
     peak=max(travel)
     if strong:
         shift=sign*(d.subtree_com[pelvis,1]-origin[1])
-        print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m")
+        extra=""
+        if lift:
+            assert max(heights)>.02 and heights[-1]<max(heights)-.02, (max(heights), heights[-1])
+            extra=f" rise={max(heights):.3f}m"
+        print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m{extra}")
         assert len(launches)==1,(logs,launches,impulses)
         if default:
             assert len(impulses)==1 and impulses[0]<=12,(logs,impulses)
-            assert np.allclose(launches[0],[0,2.25*sign,0]),launches
+            assert np.allclose(launches[0],[0,2.25*sign,lift]),launches
             assert any("x5" in msg for msg in logs) and shift>.05,(shift,logs)
         else:
-            assert not impulses and np.allclose(launches[0],[0,6*sign,0]),launches
+            assert not impulses and np.allclose(launches[0],[0,6*sign,lift]),launches
             assert any("Vecteur 3D" in msg for msg in logs),logs
             assert shift>1.0,(shift,logs)
         assert any("Deplacement horizontal" in msg for msg in logs),logs
@@ -366,6 +376,6 @@ if __name__=="__main__":
                     simulate_shot(package, kind, fresh, fallback, power)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5"):
+            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5","lift5","lift10"):
                 for reach,width in [(.85,.09),(.686,.06)]:
                     simulate(package,sign,mode,period,reach,width)

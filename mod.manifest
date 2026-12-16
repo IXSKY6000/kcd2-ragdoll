@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>PASTEQUE - Poussée globale des projectiles à x2 et premier portage.</description>
+    <description>NECTARINE - Poussée verticale facultative au corps à corps.</description>
     <author>IXSKY6000</author>
-    <version>0.23.0</version>
+    <version>0.24.0</version>
   </info>
 </kcd_mod>

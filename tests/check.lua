@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("PASTEQUE 0.23.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("NECTARINE 0.24.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="PASTEQUE")
-    local label="Fedhoria PASTEQUE 0.23.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="NECTARINE")
+    local label="Fedhoria NECTARINE 0.24.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -2274,6 +2274,114 @@ check("an interrupted native reaction also releases the first pose while an alre
         g:wait(.38)
         g.BasicAIActions.OnGrabCorpse(b,e,3)
         assert(b.profile==(native and "ragdoll" or "unragdoll"))
+    end
+end)
+
+check("optional lift defaults to off, accepts fractions, rejects invalid levels and resets",function()
+    local g=world()
+    local original=g:cmd("export")
+    assert(original:match("levee=0 projectile=2$"))
+    g:cmd("params")
+    assert(table.concat(g.messages," "):find("levee=0 [0..3]",1,true))
+    g.FedhoriaKCD.set("levee","1,25")
+    assert(g:cmd("status"):find("levee=1.25"))
+    for _,bad in ipairs({-1,"nan",math.huge,3.01}) do g.FedhoriaKCD.set("levee",bad) end
+    assert(g:cmd("export"):find("levee=1.25"))
+    g:cmd("reset")
+    assert(g:cmd("export")==original)
+end)
+
+check("lift adds fixed world Z after melee scaling, leaving the measured impact untouched",function()
+    for _,gain in ipairs({.5,2,5,9,10}) do
+        for _,sign in ipairs({1,-1}) do
+            local g,e,b=scene()
+            g.FedhoriaKCD.set("force",gain)
+            g.FedhoriaKCD.set("levee",1.25)
+            b.velocity=v(.4,-.2,-.3)
+            g:wait(.12)
+            local p=g.proxy
+            e.base.x,e.base.z=e.base.x+.024*sign,e.base.z-.032
+            g:overlapBody()
+            g:wait(.02)
+            g.FedhoriaKCD.set("levee",0)
+            if gain==10 then g:wait(.17) end
+            assert(g.proxy==p and #b.launches==1)
+            local vel=b.launches[1]
+            if gain<=2 then
+                near(vel.x,.4) near(vel.y,-.2) near(vel.z,.95)
+            else
+                local speed=6*(gain-2)/8
+                near(vel.x,speed*.6*sign) near(vel.y,0) near(vel.z,1.25-.8*speed)
+            end
+            if gain<10 then
+                assert(#b.pushes==1)
+                near(b.pushes[1].dir.x,.6*sign) near(b.pushes[1].dir.z,-.8)
+            end
+            assert(g:cmd("os"):find("levee +1.25 m/s",1,true))
+        end
+    end
+end)
+
+check("both fists lift once per contact and changing lift cannot re-arm an overlap",function()
+    for _,side in ipairs({"Right","Left"}) do
+        local g,e,b,pose=bareHands()
+        local key=side.."HandMiddle1"
+        function b:GetVelocity() return self.launches[1] or z end
+        g:wait(.12)
+        g.FedhoriaKCD.set("levee",1)
+        pose[key].x=pose[key].x+.04
+        g:overlapBody(0,14,pose[key])
+        g:wait(.04)
+        local u=assert(b.launches[1])
+        near(u.x,2.25) near(u.z,1)
+        g.FedhoriaKCD.set("levee",3)
+        g:wait(.64)
+        pose[key].x=pose[key].x+.04
+        g:wait(.03)
+        assert(g.spawns==2 and #b.launches==1 and #b.pushes==1)
+    end
+end)
+
+check("x10 impulse fallback keeps the original horizontal component when lifted",function()
+    local g,e,b=scene(nil,nil,true)
+    b.SetVelocity=nil
+    local actual
+    function b:AddImpulse(part,point,dir,n)
+        actual=v(dir.x*n,dir.y*n,dir.z*n)
+    end
+    g.FedhoriaKCD.set("levee",1.5)
+    g:wait(.12)
+    e.base.y=e.base.y+.04
+    g:overlapBody()
+    g:wait(.23)
+    near(actual.x,0) near(actual.y,240) near(actual.z,60)
+end)
+
+check("lift excludes projectiles, movable objects, live actors and disabled contacts",function()
+    local g=world()
+    local b=g:npc(2)
+    b.dead=true
+    g.FedhoriaKCD.set("levee",3)
+    g.SinglePlayer.Client:OnHit(projectile(g,b,"arrow"))
+    g:wait(.27)
+    near(b.launches[1].y,1.92)
+    near(b.launches[1].z,-1.44)
+    for _,why in ipairs({"force","contact","live","crate"}) do
+        local w,e,body=scene()
+        w.FedhoriaKCD.set("levee",2)
+        if why=="live" then body.dead,body.profile=false,"alive"
+        elseif why=="crate" then
+            body.class,body.actor,body.human="BasicEntity",nil,nil
+            function body:GetMass() return 2 end
+            function body:AddImpulse(part,point,dir,n) table.insert(self.pushes,dir) end
+            w:cmd("tout")
+        else w.FedhoriaKCD.set(why,0) end
+        w:wait(.12)
+        e.base.x=e.base.x+.04
+        w:overlapBody()
+        w:wait(.3)
+        assert(#body.launches==0 and #body.pushes==(why=="crate" and 1 or 0),why)
+        if why=="crate" then near(body.pushes[1].z,0) end
     end
 end)
 print(total.." tests passed")

@@ -53,6 +53,7 @@ local function onContact(context,c,magnitude,parts,t,isPlayer)
     local sensor=c.fist or string.format("boule %d/%d",c.index+1,parts)
     local info=string.format("Poussee %s | %s | x%g | %.2f Ns",who,sensor,cfg.force,magnitude)
     if c.motion then info=info.." | "..c.motion end
+    if c.lift then info=info.." | levee +"..c.lift.." m/s" end
     local v,pos=c.velocity,c.point
     context.lastPush=string.format("%s | %s | partie %d | point=(%.3f,%.3f,%.3f) | v=(%.2f,%.2f,%.2f)",
         info,c.source,c.part,pos.x,pos.y,pos.z,v.x,v.y,v.z)
@@ -75,11 +76,11 @@ end
 reset()
 
 function mod.status()
-    notice(string.format("%s | force x%g | tir x%g | contacts %d | poussees %d",
-        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,cfg.projectile,ctx.count,ctx.pushes))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d projectile=%g | %s",
+    notice(string.format("%s | force x%g | tir x%g | levee %g | contacts %d | poussees %d",
+        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,cfg.projectile,cfg.levee,ctx.count,ctx.pushes))
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d projectile=%g levee=%g | %s",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,cfg.projectile,ctx.detail))
+        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,cfg.projectile,cfg.levee,ctx.detail))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -125,10 +126,12 @@ function mod.set(name,value,extra)
                 for id,f in pairs(ctx.flights) do if f.shot then ctx.flights[id]=nil end end
             end
             -- A gain change must not recreate or re-arm an overlapping sensor.
-            if name~="visible" and name~="force" and name~="projectile" and name~="tout" and name~="mort" and cfg[name]~=n then releaseAll(ctx) end
+            if name~="visible" and name~="force" and name~="projectile" and name~="levee"
+                and name~="tout" and name~="mort" and cfg[name]~=n then releaseAll(ctx) end
             cfg[name]=n
             if name=="force" then notice("Corps a corps x"..tostring(n)) end
             if name=="projectile" then notice("Projectiles x"..tostring(n)) end
+            if name=="levee" then notice(n==0 and "Levee desactivee" or "Levee +"..n.." m/s") end
             log(name.."="..tostring(n))
             return
         end

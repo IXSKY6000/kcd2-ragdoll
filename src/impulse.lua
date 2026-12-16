@@ -71,8 +71,13 @@ local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
     local strong=kind~="objet" and cfg.force>2
     if strong then magnitude=math.min(magnitude,12) end
     ctx.cooldown[id]=now+(strong and .40 or .12)
-    if body.AddImpulse or strong then request(body,"AwakePhysics",1) end
+    local lift=kind~="objet" and cfg.levee>0
+    if body.AddImpulse or strong or lift then request(body,"AwakePhysics",1) end
     local launched=strong and launch(ctx,body,c,now)
+    if lift then
+        if not strong then launched=liftBody(body) end
+        if launched then c.lift=cfg.levee end
+    end
     local localPush=request(body,"AddImpulse",c.part,c.point,unit(c.velocity),magnitude)
     if localPush or launched then
         ctx.pushes=ctx.pushes+1

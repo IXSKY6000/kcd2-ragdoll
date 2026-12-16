@@ -10,6 +10,7 @@ local parameters={
     {"inverse",0,0,1,"Inverser le sens de l'axe estime",true},
     {"mort",2,0,2,"0 jeu, 1 interruption COCO, 2 ragdoll direct",true},
     {"tout",0,0,1,"Etendre le test aux objets mobiles (fed_tout)",true},
+    {"levee",0,0,3,"Corps a corps | ajout vertical en m/s par contact, 0 desactive"},
     {"projectile",2,0,20,"Tirs du joueur | 0 arret, 2 par defaut, 10 test, 20 maximum"}
 }
 local cfg={}
