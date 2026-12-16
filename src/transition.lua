@@ -53,19 +53,56 @@ local function carrying(e)
     return e and yes(optional(e.actor,"IsCarryingCorpse"))
 end
 
--- The game owns the skeleton, movement control and physical profile throughout
--- death, pickup and release. Interrupt a fresh death reaction only once.
-local function transition(e)
-    if cfg.mort==0 or attached(e) or carrying(e) or carrying(player or g_localActor)
-        or yes(optional(e.actor,"IsUnconscious")) then
+local function protectedActor(e)
+    return attached(e) or carrying(e) or carrying(player or g_localActor)
+        or yes(optional(e.actor,"IsUnconscious"))
+end
+
+local function resultOfRequest(actor)
+    -- A successful Lua call can still mean the engine ignored the request.
+    if profileOf(actor)=="ragdoll" then return "ragdoll confirme" end
+    return "ragdoll demande"
+end
+
+-- Only touch the actor's own physics. Rebuilding the character slot or
+-- changing movement control can interfere with the later pickup animation.
+local function transition(e,profile)
+    if cfg.mort==0 or protectedActor(e) or profile=="sleep" or profile=="spectator" then
         return "natif"
     end
-    local profile=profileOf(e.actor)
-    if profile=="ragdoll" or profile=="sleep" then return "natif" end
+    if profile=="ragdoll" then return "ragdoll natif" end
     local reaction=e.hitDeathReactions
-    if type(reaction)=="table" and request(reaction.binds or reaction,"EndCurrentReaction") then
-        return "fin reaction"
+    local ended=type(reaction)=="table" and request(reaction.binds or reaction,"EndCurrentReaction")
+    if cfg.mort==1 and ended then return "fin reaction" end
+    if reaction then
+        profile=profileOf(e.actor)
+        if profile=="ragdoll" then return "ragdoll confirme",true end
+        if protectedActor(e) or profile=="sleep" or profile=="spectator" then return "natif" end
     end
-    if request(e,"StopAnimation",0,-1) then return "animation interrompue" end
+
+    -- EndCurrentReaction can succeed while a short hit animation is still
+    -- running. Stop all layers on this NPC and switch within the same call.
+    local stopped=request(e,"StopAnimation",0,-1)
+    if cfg.mort==2 and not protectedActor(e) then
+        profile=profileOf(e.actor)
+        if profile=="ragdoll" then return "ragdoll confirme",true end
+        if profile=="sleep" or profile=="spectator" then return "natif" end
+        if request(e.actor,"SetPhysicalizationProfile","ragdoll") then
+            return resultOfRequest(e.actor),true
+        end
+        if request(e.actor,"RagDollize") then return resultOfRequest(e.actor) end
+    end
+    if stopped then return "animation interrompue" end
+    if ended then return "fin reaction" end
     return "natif"
+end
+
+-- Only a positively identified return to the animated profile warrants a
+-- second attempt. An unreadable profile is not evidence that the first failed.
+local function verifyTransition(e)
+    if cfg.mort~=2 or protectedActor(e) or profileOf(e.actor)~="alive" then return end
+    if request(e.actor,"RagDollize") then
+        return resultOfRequest(e.actor)
+    end
+    return "secours indisponible"
 end

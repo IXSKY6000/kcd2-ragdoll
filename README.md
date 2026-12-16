@@ -1,8 +1,22 @@
-# Fedhoria KCD · COCO 0.15.0 pour Kingdom Come: Deliverance II sur PC
+# Fedhoria KCD · LITCHI 0.16.0 pour Kingdom Come: Deliverance II sur PC
 
-**[Télécharger COCO Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/coco-0.15.0/downloads/0.15.0/standard/fedhoria_kcd.zip)**
+**[Télécharger LITCHI Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/litchi-0.16.0/downloads/0.16.0/standard/fedhoria_kcd.zip)**
 
-Les sphères visibles suivent l’objet tenu et servent de capteurs. Elles traversent les objets sans les bloquer. Quand l’une d’elles touche un corps, le mod demande une petite impulsion à cet endroit, dans le sens du mouvement de cette sphère. Les réglages de recul d’ABRICOT et la commande `fed_passage` ont été retirés. L’épée elle-même garde les réactions de combat du jeu.
+**Le passage direct en ragdoll est activé par défaut.** Dès que le jeu signale la mort ou que le mod mesure le passage de PV positifs à zéro, LITCHI tente de couper la réaction et de donner la main à la physique du personnage. Standard conserve les réactions aux coups non mortels.
+
+### Vérifier la chute
+
+1. Vérifie le message **Fedhoria LITCHI 0.16.0 Standard**. Pour isoler la chute, tape `fed_set force 0` avant un nouvel essai. Les sphères restent visibles.
+2. Surveille le message de chute. `0 PV` signale le passage à zéro. `IsDead` indique que le jeu a déclaré le PNJ mort. Le message `ragdoll confirme` signifie que le jeu a renvoyé ce profil après la demande. `ragdoll natif` indique que le profil était déjà actif. Avec `ragdoll demande`, vérifie le second message `profil ...` environ 0,2 seconde après la chute.
+3. Rétablis les poussées avec `fed_set force 1`. Une rotation peut aussi venir de la physique du jeu ou de l'impulsion d'une sphère. Le profil seul ne prouve pas qu'aucune image d'animation n'est passée avant la détection.
+
+| Commande | Effet pour les prochaines chutes |
+| --- | --- |
+| `fed_set mort 2` | Ragdoll direct de LITCHI, actif par défaut |
+| `fed_set mort 1` | Interruption de la réaction comme dans COCO, à essayer si le portage pose problème |
+| `fed_set mort 0` | Réactions de mort du jeu |
+
+Les sphères suivent l’objet tenu et traversent les corps sans bloquer le mouvement. Quand une sphère touche un corps, le mod demande une petite impulsion au point de contact dans le sens du mouvement de cette sphère.
 
 ### Régler la poussée en jeu
 
@@ -39,7 +53,7 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 
 ## Vérifier une poussée
 
-1. Vérifie le message **Fedhoria COCO 0.15.0 Standard**. À pied, sors l’épée. Les sphères s’affichent par défaut.
+1. Vérifie le message **Fedhoria LITCHI 0.16.0 Standard**. À pied, sors l’épée. Les sphères s’affichent par défaut.
 2. En mode CORPS, déplace les sphères contre le bras d’un personnage au sol. Un message comme `Poussee joueur | boule 6/12 | x1 | 5.00 Ns` indique le numéro de la sphère, le multiplicateur et l’impulsion demandée. La première sphère est celle qui se trouve près de la main.
 3. Tape `fed_os` pour retrouver le point de contact et le vecteur de vitesse dans la console ou dans `kcd.log`. Le mot `surface` indique un chevauchement mesuré. Le mot `trajet` indique une intersection sur le trajet d’une sphère entre deux images. La partie `-1` laisse le moteur identifier le membre par sa position.
 4. Si le déplacement est trop discret, essaie `fed_set force 2`. Pour comparer avec le jeu normal, utilise `fed_set force 0`. La commande `fed_tout` permet aussi de vérifier la poussée sur un objet mobile. Les sphères restent passives dans les deux modes.
@@ -59,7 +73,9 @@ Le message confirme l’appel à la fonction du jeu. Le moteur peut ignorer une 
 
 Le mode CORPS accepte les acteurs morts, inconscients, à zéro PV ou en ragdoll, ainsi que les entités `DeadBody`. Le mode TOUT ajoute les objets mobiles. Le joueur, les PNJ debout en état normal, les objets en main du porteur et les corps attachés restent exclus. Quand le joueur porte un corps, le script retire les capteurs. Il reprend le suivi après la dépose.
 
-À la mort, le script demande une seule fois la fin de la réaction en cours. Si la fonction est absente ou refuse, il tente une seule interruption de l’animation. Le squelette, la chute et le portage restent gérés par le jeu. Certaines animations de mort peuvent persister.
+En mode direct, le script vérifie les PV avant et après le traitement du coup par le jeu (`OnHit`). Il effectue aussi un contrôle différé pour les mises à jour tardives et surveille les PNJ proches indépendamment des coups. La ligne `Chute` dans `kcd.log` donne le moment de la détection, les PV et le profil initial.
+
+Sur une nouvelle mort, le script tente de terminer la réaction en cours. Si le profil reste animé, il coupe les couches d’animation du PNJ et demande à son acteur le profil `ragdoll`. Si cette fonction manque ou refuse la demande, le script essaie directement `actor:RagDollize()`. Si le profil reste ou redevient `alive` après une demande acceptée, un seul essai de secours est possible dans les 80 premières millisecondes. Le script ne reconstruit pas le squelette. Il exclut de cette transition le joueur, les KO, les corps portés ou attachés et ceux déjà morts au premier relevé.
 
 `fed_params` liste tous les paramètres. Utilise `fed_set <nom> <valeur>` pour les modifier et `fed_export` pour obtenir la ligne `FED_CONFIG`. `fed_reset` restaure les valeurs par défaut.
 
@@ -68,7 +84,7 @@ Le mode CORPS accepte les acteurs morts, inconscients, à zéro PV ou en ragdoll
 | `actif` | 1 | 0 suspend le script |
 | `contact` | 1 | 0 retire les capteurs en conservant la gestion de la mort |
 | `pnj` | 1 | 0 limite le suivi au joueur |
-| `mort` | 1 | 0 laisse les réactions de mort entièrement au jeu |
+| `mort` | 2 | 2 pour le passage direct, 1 pour COCO, 0 pour les réactions du jeu |
 | `force` | 1 | Multiplicateur de la poussée de 0 à 10 |
 | `visible` | 1 | 0 masque les capteurs sans interrompre les mesures |
 | `tout` | 0 | 1 étend le test aux objets mobiles |
@@ -86,7 +102,7 @@ python3 tests/run.py lua5.1
 python3 tests/dynamics.py
 ```
 
-Les ZIP pour « Extraire tout » se trouvent dans `dist/0.15.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 53 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier les poussées.
+Les ZIP pour « Extraire tout » se trouvent dans `dist/0.16.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 61 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
 
 Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8, le test facultatif `tests/dynamics.py` exécute 64 simulations sur mannequin articulé et caisse mobile. Les capteurs ont des masques physiques nuls. Le simulateur applique au point indiqué uniquement les impulsions enregistrées par le Lua. Les essais couvrent les deux côtés, deux tailles, plusieurs vitesses, deux fréquences, le multiplicateur, les passages sans contact et le mode TOUT. Ils ne valident pas les fonctions de KCD II en jeu.
 

@@ -185,9 +185,9 @@ check("lethal hit stops playback on the next timer before the proximity scan",fu
     assert(e.requests==0 and e.stops==0)
     e.dead=true
     game:wait(0.005)
-    assert(e.stops==1 and e.requests==0 and e.profile=="alive")
+    assert(e.stops==1 and e.requests==1 and e.profile=="ragdoll")
     game:wait(0.5)
-    assert(e.stops==1 and e.requests==0 and e.direct==0 and #e.pushes==0)
+    assert(e.stops==1 and e.requests==1 and e.direct==0 and #e.pushes==0)
 end)
 check("no interruption of a native ragdoll or old corpse",function()
     local game=world()
@@ -220,7 +220,7 @@ check("no forced transition after a nonlethal hit, knockout or reload",function(
     game:wait(0.5)
     assert(e.stops+e.requests+e.direct==0)
 end)
-check("no physical retries if the game retains an alive profile",function()
+check("only one actor fallback if the game retains an alive profile",function()
     local game=world()
     local e=game:npc(2,"NPC_Female")
     instrument(e,"alive")
@@ -229,9 +229,9 @@ check("no physical retries if the game retains an alive profile",function()
     game:wait(0.08)
     e.dead=true
     game:wait(0.9)
-    assert(e.requests==0 and e.direct==0 and e.stops==1)
+    assert(e.requests==1 and e.direct==1 and e.stops==1)
 end)
-check("missing profile never causes forced ragdoll",function()
+check("missing profile API uses only the native actor fallback",function()
     local game=world()
     local e=game:npc(2)
     instrument(e,nil)
@@ -240,7 +240,7 @@ check("missing profile never causes forced ragdoll",function()
     game:wait(0.08)
     e.dead=true
     game:wait(0.6)
-    assert(e.direct==0 and e.stops==1)
+    assert(e.direct==1 and e.stops==1 and e.profile=="ragdoll")
 end)
 
 local function setHealth(e,hp)
@@ -250,6 +250,142 @@ local function setHealth(e,hp)
         return e.hp
     end}
 end
+check("HP zero on OnHit entry switches before the original handler, once",function()
+    local g=world()
+    local e=g:npc(2)
+    setHealth(e,15)
+    instrument(e,"alive")
+    local calls=0
+    g.SinglePlayer.Client={OnHit=function(self,hit)
+        calls=calls+1
+        assert(e.profile=="ragdoll" and hit.targetId==e.id)
+    end}
+    g.restart()
+    g:wait(.08)
+    e.hp=0
+    g.SinglePlayer.Client:OnHit({targetId=e.id})
+    g.SinglePlayer.Client:OnHit({targetId=e.id})
+    assert(calls==2 and e.stops==1 and e.requests==1)
+    assert(table.concat(g.messages," "):match("detection=OnHit entree"))
+    assert(table.concat(g.hud," "):match("0 PV | ragdoll confirme"))
+    g:wait(.5)
+    assert(e.direct==0 and e.requests==1)
+end)
+check("first hit before the scan switches on exit and preserves arguments and nil results",function()
+    local g=world()
+    local e=g:npc(2)
+    setHealth(e,12)
+    instrument(e,"alive")
+    g.SinglePlayer.Client={OnHit=function(self,hit,n)
+        assert(self==g.SinglePlayer.Client and n==5 and hit.target==e and e.requests==0)
+        e.hp=0
+        return nil,"original",nil,hit.target
+    end}
+    g.restart()
+    local a,b,c,d=g.SinglePlayer.Client:OnHit({target=e},5)
+    assert(a==nil and b=="original" and c==nil and d==e)
+    assert(e.stops==1 and e.requests==1 and e.profile=="ragdoll" and g.time==0)
+    assert(table.concat(g.messages," "):match("detection=OnHit sortie"))
+end)
+check("first hit on an old body or distant NPC never arms it",function()
+    local g=world()
+    local old,far=g:npc(2),g:npc(3)
+    function far:GetWorldPos() return v(31,0,0) end
+    g.SinglePlayer.Client={OnHit=function(self,hit) hit.target.hp=0 end}
+    g.restart()
+    for _,e in ipairs({old,far}) do
+        setHealth(e,e==old and 0 or 10)
+        instrument(e,"alive")
+        g.SinglePlayer.Client:OnHit({target=e})
+        g:wait(.01)
+        assert(e.stops+e.requests+e.direct==0)
+    end
+end)
+check("ending a reaction alone only suffices when it produced a ragdoll",function()
+    for _,native in ipairs({true,false}) do
+        local g=world()
+        local e=g:npc(2)
+        setHealth(e,8)
+        instrument(e,"alive")
+        local calls=0
+        e.hitDeathReactions={binds={EndCurrentReaction=function()
+            calls=calls+1
+            if native then e.profile="RagDoll" end
+            return true
+        end}}
+        g:wait(.08)
+        e.hp=0
+        g.SinglePlayer.Client:OnHit({target=e})
+        assert(calls==1 and e.stops==(native and 0 or 1) and e.requests==e.stops)
+        assert(e.profile:lower()=="ragdoll")
+        g:wait(.4)
+        assert(e.direct==0)
+    end
+end)
+check("only a still-dead animated actor gets a single early fallback",function()
+    for _,why in ipairs({"overwritten","attached","carried","recovered","sleep","KO","disabled","unknown","reload","late"}) do
+        local g=world()
+        local e=g:npc(2)
+        instrument(e,"alive")
+        setHealth(e,20)
+        g:wait(.08)
+        e.hp=0
+        g.SinglePlayer.Client:OnHit({target=e})
+        assert(e.requests==1 and e.direct==0)
+        e.profile="alive"
+        if why=="attached" then function e:GetParent() return g.player end
+        elseif why=="carried" then g.player.actor={IsCarryingCorpse=function() return true end}
+        elseif why=="recovered" then e.hp=10
+        elseif why=="sleep" then e.profile="sleep"
+        elseif why=="KO" then e.out=true
+        elseif why=="disabled" then g.FedhoriaKCD.set("mort","0")
+        elseif why=="unknown" then e.actor.GetPhysicalizationProfile=nil
+        elseif why=="reload" then g.restart()
+        elseif why=="late" then for _,timer in ipairs(g.queue) do timer.due=timer.due+.1 end end
+        g:wait(.03)
+        assert(e.direct==(why=="overwritten" and 1 or 0),why)
+        e.profile,e.GetParent,e.out,g.player.actor="alive",nil,false,nil
+        g:wait(.6)
+        assert(e.stops==1 and e.requests==1 and e.direct==(why=="overwritten" and 1 or 0),why)
+    end
+end)
+check("no profile readback is reported as a request, never a confirmation",function()
+    local g=world()
+    local e=g:npc(2)
+    instrument(e,"alive")
+    e.actor.GetPhysicalizationProfile=nil
+    g:wait(.08)
+    e.dead=true
+    g.SinglePlayer.Client:OnHit({target=e})
+    g:wait(.4)
+    assert(e.requests==1 and e.direct==0)
+    local hud=table.concat(g.hud," ")
+    assert(hud:match("IsDead | ragdoll demande") and not hud:match("confirme"))
+end)
+check("a rejected profile falls back immediately without touching the entity slot",function()
+    local g=world()
+    local e=g:npc(2)
+    instrument(e,"alive")
+    function e.actor:SetPhysicalizationProfile() e.requests=e.requests+1 return false end
+    g:wait(.08)
+    e.dead=true
+    g.SinglePlayer.Client:OnHit({target=e})
+    assert(e.requests==1 and e.direct==1 and e.profile=="ragdoll")
+    g:wait(.5)
+    assert(e.direct==1 and e.stops==1)
+end)
+check("death on the frame an NPC disappears from a proximity scan is still detected",function()
+    local g=world()
+    local e=g:npc(2)
+    setHealth(e,12)
+    instrument(e,"alive")
+    g:wait(.15)
+    g.System.GetEntitiesInSphereByClass=function() return {} end
+    e.hp=0
+    g:wait(.016)
+    assert(e.requests==1 and e.stops==1 and e.profile=="ragdoll")
+    assert(table.concat(g.messages," "):match("detection=sortie de zone"))
+end)
 check("positive to zero HP skips a delayed death flag within one 16 ms interval",function()
     local game=world()
     local e=game:npc(2)
@@ -258,17 +394,16 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     game:wait(0.081)
     e.hp=0
     game:wait(0.016)
-    assert(not e.dead and e.stops==1 and e.requests==0 and e.profile=="alive")
-    e.profile="ragdoll" -- the engine owns this change
+    assert(not e.dead and e.stops==1 and e.requests==1 and e.profile=="ragdoll")
     game:wait(0.6)
     assert(#e.pushes==0 and #e.launches==0)
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("COCO 0.15.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("LITCHI 0.16.0",1,true)) end
     e.dead=true
     game:wait(1.7)
-    assert(e.requests==0 and game:cmd("status"):match("chutes=1 "))
+    assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
 end)
 check("unconscious actors retain native animation even on a zero crossing",function()
     local game=world()
@@ -315,10 +450,10 @@ check("actor fallback and fresh wrappers still detect the same human by ID",func
     game:wait(0.07)
     e.hp=0
     game:wait(0.5)
-    assert(e.stops==1 and e.requests==0 and #e.pushes==0)
+    assert(e.stops==1 and e.requests==1 and #e.pushes==0)
     assert(game:cmd("status"):match("chutes=1 "))
 end)
-check("character slot and both physics methods stay untouched",function()
+check("character slot stays untouched even when both actor methods fail",function()
     local game=world()
     local e=game:npc(2)
     setHealth(e,100)
@@ -334,7 +469,7 @@ check("character slot and both physics methods stay untouched",function()
     game:wait(0.08)
     e.hp=0
     game:wait(0.6)
-    assert(slots==0 and e.requests==0 and e.direct==0 and e.stops==1)
+    assert(slots==0 and e.requests==1 and e.direct==1 and e.stops==1)
 end)
 check("recovery before the first tick cancels the queued motion",function()
     local game=world()
@@ -368,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="COCO")
-    local label="Fedhoria COCO 0.15.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="LITCHI")
+    local label="Fedhoria LITCHI 0.16.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -406,7 +541,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     game:cmd("params")
     assert(table.concat(game.messages," "):match("fed_set.*contact=1.*longueur=0.85"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=1 axe=3 inverse=0 mort=1 tout=0"))
+    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=1 axe=3 inverse=0 mort=2 tout=0"))
     set("pnj","0.5")
     set("longueur","9")
     set("unknown","0")
@@ -474,7 +609,7 @@ end
 check("no forced velocities, solver overrides, attachment changes or damage writes",function()
     for _,api in ipairs({"SetVelocity","SetCVar","WeaponSolver","PhysicalizeAttachment","CreateHit",
         "ServerHit","SetAttachment","SetWorldPos","AttachChild","SetHealth",
-        "SetPhysicalizationProfile","SetMovementControlledByAnimation","RagDollize"}) do
+        'request(e,"SetPhysicalizationProfile"', "SetMovementControlledByAnimation", 'request(e,"RagDollize"', 'e:RagDollize'}) do
         assert(not source:find(api,1,true),api)
     end
 end)
@@ -571,7 +706,7 @@ check("missing geometry or filter failure cleans up and backs off",function()
     end
 end)
 
-check("no physics API leaves the native fall active without scripted motion",function()
+check("no sensor API leaves the direct fall active without scripted motion",function()
     local g,e,b=scene()
     g.System.SpawnEntity=nil
     local other=g:npc(5)
@@ -580,7 +715,7 @@ check("no physics API leaves the native fall active without scripted motion",fun
     g:wait(.12)
     other.hp=0
     g:wait(.6)
-    assert(other.stops==1 and other.requests==0 and #other.pushes==0)
+    assert(other.stops==1 and other.requests==1 and #other.pushes==0)
     assert(g:cmd("os"):match("API physique incomplete"))
     assert(#b.pushes==0 and g.spawns==0)
 end)
@@ -741,11 +876,12 @@ check("a confirmed empty hand removes the shape immediately even during a model 
     assert(g.removed==1)
 end)
 
-check("native reaction binding, single animation fallback and no profile changes",function()
+check("mort 1 keeps the COCO reaction binding, animation fallback and profile",function()
     for _,outcome in ipairs({"success","refused","absent"}) do
         local g=world()
         local b=g:npc(2)
         instrument(b,"alive")
+        g.FedhoriaKCD.set("mort","1")
         local calls=0
         if outcome~="absent" then
             b.hitDeathReactions={binds={EndCurrentReaction=function()

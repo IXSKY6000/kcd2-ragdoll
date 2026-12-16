@@ -8,7 +8,7 @@ local parameters={
     {"visible",1,0,1,"Montrer les formes de test",true},
     {"axe",3,1,3,"Axe local estime 1 X, 2 Y, 3 Z",true},
     {"inverse",0,0,1,"Inverser le sens de l'axe estime",true},
-    {"mort",1,0,1,"Interrompre la reaction de mort une fois",true},
+    {"mort",2,0,2,"0 jeu, 1 interruption COCO, 2 ragdoll direct",true},
     {"tout",0,0,1,"Etendre le test aux objets mobiles (fed_tout)",true}
 }
 local cfg={}

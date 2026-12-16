@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>COCO - Capteurs sans collision et impulsions locales sur les ragdolls.</description>
+    <description>LITCHI - Passage direct en ragdoll à zéro PV et impulsions locales.</description>
     <author>IXSKY6000</author>
-    <version>0.15.0</version>
+    <version>0.16.0</version>
   </info>
 </kcd_mod>

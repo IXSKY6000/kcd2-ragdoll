@@ -96,7 +96,7 @@ function mod.set(name,value,extra)
             end
             if name=="actif" and cfg.actif~=n then reset() end
             -- A gain change must not recreate or re-arm an overlapping sensor.
-            if name~="visible" and name~="force" and name~="tout" and cfg[name]~=n then releaseAll(ctx) end
+            if name~="visible" and name~="force" and name~="tout" and name~="mort" and cfg[name]~=n then releaseAll(ctx) end
             cfg[name]=n
             if name=="force" then notice("Force x"..tostring(n)) end
             log(name.."="..tostring(n))
@@ -132,7 +132,7 @@ end
 
 -- Key records by entity ID. Some engine queries return different Lua tables
 -- for the same NPC. Never arm on a corpse first seen after loading a save.
-local function observe(e,now,fresh)
+local function observe(e,now,fresh,stage)
     if excluded(e) or active[e.id] then return end
     local id=e.id
     local state,hp,source=life(e)
@@ -145,7 +145,7 @@ local function observe(e,now,fresh)
         record.time,record.hp,record.source=now,hp,source
         return
     end
-    if not old or now-old.time>0.35 then return end
+    if not old or now<old.time or now-old.time>0.35 then return end
     local crossed=hp and hp<=0 and old.hp and old.hp>0 and source==old.source
     if state~="dead" and not crossed then return end
     live[id]=nil
@@ -153,40 +153,64 @@ local function observe(e,now,fresh)
     active[id]=s
     stats.started=stats.started+1
     local before=profileOf(e.actor)
-    local method=transition(e)
+    local method
+    method,s.verify=transition(e,before)
     local reason=crossed and "0 PV" or "IsDead"
     if not lastNotice or now-lastNotice>0.6 then
         s.showProfile=true
         notice(reason.." | "..method)
         lastNotice=now
     end
-    log(string.format("Chute #%d, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s",
-        stats.started,reason,tostring(old.hp),tostring(hp),tostring(source),
+    log(string.format("Chute #%d, detection=%s, signal=%s, PV=%s -> %s (%s), profil=%s, transition=%s",
+        stats.started,stage or "surveillance",reason,tostring(old.hp),tostring(hp),tostring(source),
         tostring(before),method))
 end
 
--- Check once on the next timer after OnHit, before the next 100 ms scan.
--- Retain neither the engine's hit object nor an entity across save loads.
-local function scheduleImpact(hit)
-    if not hit or FedhoriaKCD~=mod then return end
+-- The engine can publish HP before OnHit, in the original handler, or after
+-- it returns. Keep only the live record across calls, never the hit or entity.
+local function beforeHit(hit)
+    local hero=player or g_localActor
+    if not hit or not hero or cfg.actif==0 or FedhoriaKCD~=mod then return end
     local id=type(hit.target)=="table" and hit.target.id or hit.targetId
-    if not id then return end
-    local entry=live[id]
-    if not entry or entry.queued then return end
-    local token=generation
+    if not id or active[id] then return end
+    if cfg.mort==2 then
+        local e=System.GetEntity(id)
+        if not e or e.id~=id or excluded(e) then return end
+        if not live[id] then
+            -- A first hit can precede the first scan. Only a live sample
+            -- within the usual tracking range can arm this case.
+            local a,b=vector(optional(hero,"GetWorldPos")),vector(optional(e,"GetWorldPos"))
+            if not a or not b or length(sub(a,b))>30 then return end
+        end
+        observe(e,nowSeconds(),live,"OnHit entree")
+    end
+    return live[id]
+end
+
+local function checkImpact(entry,stage)
+    if FedhoriaKCD~=mod or cfg.actif==0 or live[entry.id]~=entry then return end
+    local e=System.GetEntity(entry.id)
+    if e and e.id==entry.id then observe(e,nowSeconds(),nil,stage) end
+end
+
+local function finishImpact(entry)
+    if cfg.mort==2 then checkImpact(entry,"OnHit sortie") end
+    if live[entry.id]~=entry or entry.queued then return end
     Script.SetTimer(1,function()
         entry.queued=nil
-        if cfg.actif==0 or token~=generation then return end
-        local targetNow=System.GetEntity(entry.id)
-        if targetNow and live[entry.id]==entry and not active[entry.id] then
-            local ok,err=pcall(observe,targetNow,nowSeconds(),nil)
-            if not ok then warn("impact",err) end
-        end
+        local ok,err=pcall(checkImpact,entry,"apres OnHit")
+        if not ok then warn("impact",err) end
     end)
     entry.queued=true
 end
 
--- Preserve the game's OnHit and any earlier wrapper even on a timer error.
+-- Pass through every return value from earlier wrappers, including nils.
+local function afterHit(entry,...)
+    local ok,err=pcall(finishImpact,entry)
+    if not ok then warn("OnHit sortie",err) end
+    return ...
+end
+
 local wrappedClient
 local function listenHits()
     local client = SinglePlayer and SinglePlayer.Client
@@ -194,8 +218,9 @@ local function listenHits()
     local previous=client.OnHit
     wrappedClient=client
     client.OnHit=function(self,hit,...)
-        local ok,err=pcall(scheduleImpact,hit)
-        if not ok then warn("OnHit",err) end
+        local ok,entry=pcall(beforeHit,hit)
+        if not ok then warn("OnHit entree",entry)
+        elseif entry then return afterHit(entry,previous(self,hit,...)) end
         return previous(self,hit,...)
     end
 end
@@ -218,6 +243,16 @@ local function scan(hero,now)
     if not next(fresh) and System.GetEntitiesInSphereByClass then
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC"))
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC_Female"))
+    end
+    -- Death can remove an NPC from the spatial query on this exact frame.
+    -- Read its last live ID once before dropping it from the tracking list.
+    if cfg.mort==2 then
+        for id,entry in pairs(live) do
+            if not fresh[id] then
+                local ok,err=pcall(checkImpact,entry,"sortie de zone")
+                if not ok then warn("sortie de zone",err) end
+            end
+        end
     end
     live=fresh
     stats.nearby=0
@@ -242,7 +277,7 @@ end
 
 local function advance(id,s,now)
     local dt=now-s.time
-    if dt<0.030 then return true end
+    if dt<=0 or (not s.verify and dt<0.030) then return true end
     if dt>0.35 then return false end
     local e=System.GetEntity(id)
     if excluded(e) or e.id~=id then return false end
@@ -250,7 +285,14 @@ local function advance(id,s,now)
     if state~="dead" and not (s.crossed and source==s.source and hp and hp<=0) then return false end
     s.time=now
     local age=now-s.start
-    -- Observation only. Never retry a transition during pickup or release.
+    -- One early check only, even when the profile is unknown or guarded.
+    if s.verify then
+        s.verify=nil
+        if age<=0.080 then
+            local result=verifyTransition(e)
+            if result then log("Verification apres chute | "..result) end
+        end
+    end
     if not s.measured and age>=0.19 then
         s.measured=true
         local v=vector(optional(e,"GetVelocity"))
@@ -303,8 +345,7 @@ local function tick()
         notice("Capteurs prets")
         log("Capteurs prets | "..ctx.detail)
     end
-    if tracking or next(live) then return 16 end
-    if next(active) then return 33 end
+    if tracking or next(live) or next(active) then return 16 end
     return 100
 end
 
