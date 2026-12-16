@@ -1,5 +1,5 @@
 local function newContacts()
-    return {holders={},count=0,probes=0,ready=0,enabled=0,detail="en attente",nextNotice=0}
+    return {bodies={},holders={},count=0,probes=0,ready=0,enabled=0,detail="en attente",nextNotice=0}
 end
 
 local function releaseCarrier(carrier)
@@ -107,6 +107,10 @@ local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
     collisionGate(p,e,enable)
     ctx.ready=ctx.ready+1
     if enable then ctx.enabled=ctx.enabled+1 end
+    if isPlayer then
+        p.previous,p.sample=p.sample,not seg.passive and seg or nil
+        p.newContact=hit and not p.intersecting
+    end
     if hit and not p.intersecting then
         ctx.count=ctx.count+1
         onContact(ctx,p.parts,now,isPlayer,label.." | "..mode)

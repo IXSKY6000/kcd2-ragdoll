@@ -23,6 +23,13 @@ local function warn(context,message)
     log(context.." : "..tostring(message))
 end
 local ctx
+local passage=newPassage(log,notice,warn)
+function mod.passage()
+    local state=cfg.passage==0 and "desactive" or (passage.untilTime and "actif" or "veille")
+    local message=string.format("Passage %s | essais %d | %s",state,passage.count,passage.last)
+    notice(message)
+    log(message.." | "..passage.report)
+end
 function mod.os()
     notice(ctx.detail)
     log(string.format("Objet | %s | formes=%d | tests=%d | contacts=%d",ctx.detail,ctx.ready,ctx.probes,ctx.count))
@@ -38,6 +45,7 @@ local function onContact(context,n,t,isPlayer,mode)
 end
 
 local function reset()
+    passage.reset()
     releaseAll(ctx)
     live,active={},{}
     stats={scans=0,nearby=0,started=0}
@@ -90,7 +98,10 @@ function mod.set(name,value,extra)
             end
             if name=="actif" and cfg.actif~=n then reset() end
             -- Display changes are applied to existing slots by track().
-            if name~="visible" and cfg[name]~=n then releaseAll(ctx) end
+            if name~="visible" and cfg[name]~=n then
+                passage.reset()
+                if name~="passage" then releaseAll(ctx) end
+            end
             cfg[name]=n
             log(name.."="..tostring(n))
             return
@@ -114,6 +125,7 @@ function mod.tout()
 end
 
 function mod.reset()
+    passage.reset()
     if cfg.actif==0 then reset() end
     releaseAll(ctx)
     defaults()
@@ -147,6 +159,11 @@ local function observe(e,now,fresh)
     active[id]=s
     stats.started=stats.started+1
     local before=profileOf(e.actor)
+    if old.playerHit and now>=old.playerHit and now-old.playerHit<=0.12 then
+        passage.fatal(ctx,player or g_localActor,e,now)
+    elseif not old.otherHit or now-old.otherHit>0.12 then
+        passage.fatal(ctx,player or g_localActor,e,now,true)
+    end
     local method=transition(e)
     local reason=crossed and "0 PV" or "IsDead"
     if not lastNotice or now-lastNotice>0.6 then
@@ -159,14 +176,32 @@ local function observe(e,now,fresh)
         tostring(before),method))
 end
 
+-- Check both sides of the original callback. The game may have already
+-- applied damage on entry or it may update health inside the handler.
+local function checkPlayerHit(entry)
+    if not entry or not entry.playerHit or live[entry.id]~=entry then return end
+    local body=System.GetEntity(entry.id)
+    if not body or body.id~=entry.id then return end
+    local state,hp,source=life(body)
+    if state=="dead" or (hp and hp<=0 and entry.hp and entry.hp>0 and source==entry.source) then
+        passage.fatal(ctx,player or g_localActor,body,nowSeconds())
+    end
+end
+
 -- Check once on the next timer after OnHit, before the next 100 ms scan.
 -- Retain neither the engine's hit object nor an entity across save loads.
 local function scheduleImpact(hit)
-    if not hit then return end
-    local id=hit.target and hit.target.id or hit.targetId
+    if not hit or FedhoriaKCD~=mod then return end
+    local id=type(hit.target)=="table" and hit.target.id or hit.targetId
     if not id then return end
     local entry=live[id]
-    if not entry or entry.queued then return end
+    if not entry then return end
+    local hero=player or g_localActor
+    local source=hit.shooterId or (type(hit.shooter)=="table" and hit.shooter.id)
+    entry.playerHit=hero and source==hero.id and cfg.passage==1 and nowSeconds() or nil
+    entry.otherHit=hero and source and source~=hero.id and nowSeconds() or nil
+    checkPlayerHit(entry)
+    if entry.queued then return entry end
     local token=generation
     Script.SetTimer(1,function()
         entry.queued=nil
@@ -178,6 +213,13 @@ local function scheduleImpact(hit)
         end
     end)
     entry.queued=true
+    return entry
+end
+
+local function afterHit(entry,...)
+    local ok,err=pcall(checkPlayerHit,entry)
+    if not ok then warn("apres impact",err) end
+    return ...
 end
 
 -- Preserve the game's OnHit and any earlier wrapper even on a timer error.
@@ -188,21 +230,29 @@ local function listenHits()
     local previous=client.OnHit
     wrappedClient=client
     client.OnHit=function(self,hit,...)
-        local ok,err=pcall(scheduleImpact,hit)
-        if not ok then warn("OnHit",err) end
-        return previous(self,hit,...)
+        local ok,entry=pcall(scheduleImpact,hit)
+        if not ok then warn("OnHit",entry) entry=nil end
+        return afterHit(entry,previous(self,hit,...))
     end
 end
 
 local function scan(hero,now)
-    local fresh={}
+    local pos=hero:GetWorldPos()
+    local fresh,bodies={},{}
+    local function inspect(e)
+        observe(e,now,fresh)
+        if cfg.passage==1 and cfg.contact==1 and e and e.GetWorldBBox
+            and (e.actor or e.class=="DeadBody" or e.type=="DeadBody") and bodyKind(e) then
+            local location=vector(optional(e,"GetWorldPos"))
+            if not location or length(sub(location,pos))<=5 then bodies[e.id]=true end
+        end
+    end
     local function collect(list)
         for _,e in pairs(list or {}) do
-            local ok,err=pcall(observe,e,now,fresh)
+            local ok,err=pcall(inspect,e)
             if not ok then warn("observation",err) end
         end
     end
-    local pos=hero:GetWorldPos()
     -- Human actors can be registered under a more specific class name.
     local ok,list=false,nil
     if System.GetEntitiesInSphere then
@@ -213,6 +263,7 @@ local function scan(hero,now)
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC"))
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC_Female"))
     end
+    ctx.bodies=bodies
     live=fresh
     stats.nearby=0
     for _ in pairs(live) do stats.nearby=stats.nearby+1 end
@@ -262,6 +313,7 @@ end
 local function tick()
     local hero=player or g_localActor
     if cfg.actif==0 or not hero then
+        passage.reset()
         releaseAll(ctx)
         live,active,ctx={},{},newContacts()
         return 400
@@ -293,6 +345,7 @@ local function tick()
     end
     local previous=ctx.ready
     local tracking=contacts(ctx,hero,live,now,onContact,warn)
+    passage.update(ctx,hero,now)
     if previous==0 and ctx.ready>0 then
         notice("Forme physique prete")
         log("Forme physique prete | "..ctx.detail)
@@ -311,9 +364,10 @@ function mod.start()
     listenHits()
     local function loop()
         if session~=generation then return end
-        if FedhoriaKCD~=mod then releaseAll(ctx) return end
+        if FedhoriaKCD~=mod then passage.reset() releaseAll(ctx) return end
         local ok,delay=pcall(tick)
         if not ok then
+            passage.reset()
             warn("boucle",delay)
             releaseAll(ctx)
             live,active,ctx={},{},newContacts()
@@ -327,7 +381,7 @@ end
 log("Version chargee")
 if System.AddCCommand then
     pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set contact 1")
-    for key,help in pairs({tout="Basculer entre les corps et tous les solides",os="Objet suivi et contacts",params="Afficher tous les reglages",export="Exporter dans kcd.log",
+    for key,help in pairs({passage="Diagnostic du recul visuel",tout="Basculer entre les corps et tous les solides",os="Objet suivi et contacts",params="Afficher tous les reglages",export="Exporter dans kcd.log",
         reset="Restaurer les reglages par defaut",status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
     end

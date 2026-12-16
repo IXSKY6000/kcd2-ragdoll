@@ -264,7 +264,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("FIGUE 0.13.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("ABRICOT 0.14.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==0 and game:cmd("status"):match("chutes=1 "))
@@ -367,8 +367,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="FIGUE")
-    local label="Fedhoria FIGUE 0.13.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="ABRICOT")
+    local label="Fedhoria ABRICOT 0.14.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -405,7 +405,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     game:cmd("params")
     assert(table.concat(game.messages," "):match("fed_set.*contact=1.*longueur=0.85"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=1 axe=3 inverse=0 mort=1 tout=0"))
+    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=1 axe=3 inverse=0 mort=1 tout=0 passage=1"))
     set("pnj","0.5")
     set("longueur","9")
     set("unknown","0")
@@ -1014,6 +1014,230 @@ check("diagnostic mode clears on gameplay load and reset, also works from contac
         if action=="load" then g.restart() else g:cmd("reset") end
         g:wait(.15)
         assert(p.destroyed and g.proxy.gate==0 and g:cmd("export"):find("tout=0"))
+    end
+end)
+
+local filters={
+    "wh_cs_WeaponProcSolverNearColDistVisualFilter",
+    "wh_cs_WeaponSolverNearColDistVisualFilter",
+    "wh_cs_WeaponSolverForceRecoilIntensityPos",
+    "wh_cs_WeaponSolverForceRecoilIntensityRot"
+}
+local function visualGame(owner)
+    local g,e,b,obj=scene(owner)
+    local values,initial,writes={},{},{}
+    for i,name in ipairs(filters) do
+        initial[name]=i<=2 and i*.125 or -1
+        values[name]=initial[name]
+    end
+    function g.System.GetCVar(key)
+        local n=values[key]
+        if n~=nil then return tostring(n) end
+    end
+    function g.System.SetCVar(key,n)
+        assert(initial[key]~=nil,"non-visual write")
+        writes[#writes+1]={key=key,n=n}
+        values[key]=n
+    end
+    function g:expectVisual(on)
+        for i,k in ipairs(filters) do
+            local wanted=on and (i<=2 and 3 or 0) or initial[k]
+            assert(values[k]==wanted,k.."="..tostring(values[k]))
+        end
+    end
+    g.values,g.writes=values,writes
+    return g,e,b,obj
+end
+
+check("fatal signal before callback or on delayed zero, without edits to damage or pose",function()
+    for _,when in ipairs({"before","after","late"}) do
+        local g,e,b=visualGame()
+        b.dead,b.profile=false,"alive"
+        setHealth(b,30)
+        g:wait(.12)
+        local hit={target=b,shooterId=e.id,damage=20}
+        if when=="before" then b.dead=true end
+        local result,victim=g.SinglePlayer.Client:OnHit(hit)
+        assert(result=="chain" and victim==b and g.called==1 and hit.damage==20)
+        if when~="before" then
+            g:expectVisual(false)
+            if when=="late" then g:wait(.04) end
+            b.hp=0
+            g:wait(.019)
+        end
+        g:expectVisual(true)
+        assert(g:cmd("passage"):find("fatal | 4/4",1,true))
+        g:wait(.24)
+        g:expectVisual(false)
+        assert(#g.writes==8 and b.requests+b.direct==0 and #b.pushes==0)
+    end
+end)
+
+check("post-callback fatal event is handled synchronously and preserves all returns",function()
+    local g,e,b=visualGame()
+    b.dead,b.profile=false,"alive"
+    setHealth(b,30)
+    g.SinglePlayer.Client={OnHit=function(self,hit,x) b.hp=0 return nil,x,nil,hit.target end}
+    g.restart()
+    g:wait(.12)
+    local a,n,c,d=g.SinglePlayer.Client:OnHit({target=b,shooter=e},42)
+    assert(a==nil and n==42 and c==nil and d==b)
+    g:expectVisual(true)
+    assert(g:cmd("passage"):find("fatal",1,true))
+end)
+
+check("no global changes from normal hits, other attackers, old events or distant deaths",function()
+    for _,why in ipairs({"survives","unrelated","expired","distant","no source","sheathed","wall"}) do
+        local g,e,b=visualGame()
+        b.dead,b.profile=false,"alive"
+        setHealth(b,20)
+        g:wait(.12)
+        local hit={targetId=b.id,shooterId=e.id}
+        if why=="unrelated" then hit.shooterId=20
+        elseif why=="no source" then hit.shooterId=nil
+        elseif why=="distant" then function b:GetWorldPos() return v(0,20,0) end
+        elseif why=="sheathed" then e.drawn=false
+        elseif why=="wall" then g.hits={{}} end
+        g.SinglePlayer.Client:OnHit(hit)
+        if why=="expired" then g:wait(.2) end
+        if why~="survives" then b.hp=0 end
+        g:wait(.26)
+        assert(#g.writes==0,why)
+    end
+end)
+
+check("anticipate an approaching held model only for a fallen body, without opening physics",function()
+    for _,why in ipairs({"corpse","alive","stationary","distant","wall","NPC","disabled","unreadable"}) do
+        local g,e,b=visualGame(why=="NPC" and "npc" or "player")
+        if why=="alive" then b.dead,b.profile=false,"alive" end
+        if why=="disabled" then g.FedhoriaKCD.set("passage","0") end
+        if why=="wall" then g.hits={{}} end
+        if why=="unreadable" then g.badQuery=true end
+        function b:GetWorldBBox()
+            local x=why=="distant" and 3 or .07
+            return v(x,.4,.03),v(x+.3,.95,.32)
+        end
+        g:wait(.12)
+        assert(#g.writes==0)
+        if why~="stationary" then e.base=v(-.02,0,.2) end
+        g:wait(.018)
+        g:expectVisual(why=="corpse")
+        assert(g.proxy.gate==0 and #b.pushes==0)
+        if why=="corpse" then
+            assert(g:cmd("passage"):find("approche",1,true))
+            g:wait(.22)
+            g:expectVisual(false)
+        else assert(#g.writes==0,why) end
+    end
+end)
+
+check("body-only entry is bounded even when contact persists, also in fed_tout",function()
+    for _,all in ipairs({false,true}) do
+        local g,e,b=visualGame()
+        if all then g:cmd("tout") end
+        g:wait(.12)
+        g:overlapBody()
+        g:wait(.025)
+        g:expectVisual(true)
+        assert(g.proxy.gate~=0 and g:cmd("passage"):find("corps | 4/4",1,true))
+        g:wait(.55)
+        g:expectVisual(false)
+        assert(#g.writes==8 and g.proxy.gate~=0)
+    end
+end)
+
+check("cancel early on walls, living actors, carry, item swap, disabled contacts and loads",function()
+    for _,why in ipairs({"wall","live","carry","holster","swap","hide","toggle","reset","contact","load","passage","missing","revive","error","unload"}) do
+        local g,e,b,obj=visualGame()
+        g:wait(.12)
+        g:overlapBody()
+        g:wait(.025)
+        g:expectVisual(true)
+        local form=g.proxy
+        if why=="wall" then g.hits[2]={}
+        elseif why=="live" then g.hits[2]={collider=g:npc(11)}
+        elseif why=="carry" then e.actor={IsCarryingCorpse=function() return true end}
+        elseif why=="holster" then e.drawn=false
+        elseif why=="swap" then e.item="new"
+        elseif why=="hide" then obj.hidden=true
+        elseif why=="toggle" or why=="reset" then g:cmd(why)
+        elseif why=="load" then g.restart()
+        elseif why=="missing" then g.player=nil
+        elseif why=="revive" then b.dead,b.profile=false,"alive"
+        elseif why=="error" then g.System.GetCurrTime=function() error("unavailable") end
+        elseif why=="unload" then g.FedhoriaKCD=nil
+        else g.FedhoriaKCD.set(why,"0") end
+        g:wait(.03)
+        g:expectVisual(false)
+        if why=="passage" then assert(g.proxy==form and form.gate~=0 and not form.destroyed) end
+    end
+end)
+
+check("readback detects refused and unavailable settings, no gameplay command fallback",function()
+    for _,why in ipairs({"refused","absent","throws","partial","no setter"}) do
+        local g=visualGame()
+        local set=g.System.SetCVar
+        if why=="absent" then g.System.GetCVar=nil
+        elseif why=="no setter" then g.System.SetCVar=nil
+        else
+            function g.System.SetCVar(k,n)
+                if why=="throws" then error("read-only") end
+                if why=="partial" and k==filters[1] then set(k,n) end
+            end
+        end
+        g:wait(.12)
+        g:overlapBody()
+        g:wait(.03)
+        local msg=g:cmd("passage")
+        assert(msg:find(why=="partial" and "1/4" or "0/4",1,true),why)
+        assert(g.proxy.gate~=0 and not g.proxy.destroyed)
+        g:wait(.25)
+        g:expectVisual(false)
+    end
+end)
+
+check("restore retries transient failures and respects external changes and aliases",function()
+    local g=visualGame()
+    local get,set=g.System.GetCVar,g.System.SetCVar
+    local refused=false
+    function g.System.GetCVar(k)
+        if k==filters[2] then k=filters[1] end
+        return get(k)
+    end
+    function g.System.SetCVar(k,n)
+        if k==filters[1] and n~=3 and not refused then refused=true return end
+        set(k,n)
+    end
+    g:wait(.12)
+    g:overlapBody()
+    g:wait(.03)
+    assert(#g.writes==3)
+    g.values[filters[4]]=0.75
+    g:wait(.26)
+    assert(refused and #g.writes==5)
+    assert(g.values[filters[1]]==.125 and g.values[filters[4]]==.75)
+end)
+
+check("HP-only fallback needs the same collider and a recent moving player shape",function()
+    for _,why in ipairs({"verified","static","no collision","different","other attacker"}) do
+        local g,e,b=visualGame()
+        b.dead,b.profile=false,"alive"
+        setHealth(b,30)
+        g:wait(.12)
+        if why~="static" then e.base=v(-.02,0,.2) end
+        g:wait(.016)
+        if why=="different" then
+            local another=g:npc(13)
+            another.dead=true
+            g.hits={{collider=another}}
+        elseif why~="no collision" then g:overlapBody() end
+        if why=="other attacker" then g.SinglePlayer.Client:OnHit({target=b,shooterId=19}) end
+        b.hp=0
+        g:wait(.016)
+        local fatal=g:cmd("passage"):find("fatal au contact",1,true)
+        assert((fatal~=nil)==(why=="verified"),why)
+        g:wait(.4)
+        g:expectVisual(false)
     end
 end)
 

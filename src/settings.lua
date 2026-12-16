@@ -9,7 +9,8 @@ local parameters={
     {"axe",3,1,3,"Axe local estime 1 X, 2 Y, 3 Z",true},
     {"inverse",0,0,1,"Inverser le sens de l'axe estime",true},
     {"mort",1,0,1,"Interrompre la reaction de mort une fois",true},
-    {"tout",0,0,1,"Test des contacts avec tous les solides (fed_tout)",true}
+    {"tout",0,0,1,"Test des contacts avec tous les solides (fed_tout)",true},
+    {"passage",1,0,1,"Reduire temporairement le recul visuel sur les corps",true}
 }
 local cfg={}
 local function defaults()
