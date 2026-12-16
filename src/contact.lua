@@ -1,5 +1,5 @@
 local function newContacts()
-    return {bodies={},holders={},count=0,probes=0,ready=0,detail="en attente",nextNotice=0}
+    return {holders={},count=0,probes=0,ready=0,enabled=0,detail="en attente",nextNotice=0}
 end
 
 local function releaseCarrier(carrier)
@@ -10,53 +10,67 @@ local function releaseAll(ctx)
     if not ctx then return end
     for _,carrier in pairs(ctx.holders) do releaseCarrier(carrier) end
     ctx.holders={}
-    ctx.ready=0
+    ctx.ready,ctx.enabled=0,0
 end
 
-local function corpse(e)
-    if excluded(e) or not yes(optional(e.actor,"IsDead")) then return false end
-    if yes(optional(e.actor,"IsUnconscious")) then return false end
+-- Classify the actual collider, independently of the 30 m death-polling
+-- list. Saved, sleeping, knocked-out and newly fallen bodies all matter.
+local function bodyKind(e)
+    if not e or not e.id or e.player or (player and player.id==e.id)
+        or (g_localActor and g_localActor.id==e.id) then return end
+    if yes(optional(e,"IsHidden")) or yes(optional(e.human,"IsMounted")) or attached(e) or carrying(e) then return end
+    if e.class=="DeadBody" or e.type=="DeadBody" then return "DeadBody" end
+    if not e.actor or (e.Properties and (yes(e.Properties.bIsDummy) or e.Properties.ControlProfile==1)) then return end
+    if yes(optional(e.actor,"IsDead")) then return "mort" end
+    if yes(optional(e.actor,"IsUnconscious")) then return "KO" end
+    local profile=profileOf(e.actor)
+    if profile=="ragdoll" or profile=="sleep" then return profile end
     local hp=health(e)
-    if hp and hp>0 then return false end
-    return profileOf(e.actor)=="ragdoll"
+    if hp and hp<=0 then return "0 PV" end
 end
 
--- CheckCollisions intersects the proxy's *actual* geometry. The explicit
--- query mask also works when passive. A scenery or unrelated overlap vetoes
--- the contact. No writes to the corpse, even to wake it up.
-local function eligibleOverlap(ctx,e,owner,p,now)
-    if not next(ctx.bodies) then
-        p.clearAt=nil
-        return false,"suivi"
-    end
-    local result=optional(e,"CheckCollisions",ent_all or 287,geom_colltype0+geom_colltype_player)
-    if type(result)~="table" or type(result.contacts)~="table" then
-        p.clearAt=nil
-        ctx.warn("contact passif","CheckCollisions sans resultat")
+-- Query dynamic geometry including sleeping rigid bodies. A nearby floor
+-- must not veto an identified body. The all-solids diagnostic uses the query
+-- for reporting only, never as a condition for enabling physics.
+local dynamic=(ent_sleeping_rigid or 2)+(ent_rigid or 4)+(ent_living or 8)+(ent_independent or 16)
+local function eligibleOverlap(ctx,e,owner,p,held)
+    local all=cfg.tout==1
+    local result=optional(e,"CheckCollisions",all and (ent_all or 287) or dynamic,solid)
+    if type(result)~="table" or (type(result.contacts)~="table" and type(result.entities)~="table") then
+        ctx.warn("sonde","CheckCollisions sans resultat")
+        if all then return true,"TOUT sans sonde",false end
+        p.clear=false
         return false,"test indisponible"
     end
     ctx.probes=ctx.probes+1
-    local target
-    for _,hit in pairs(result.contacts) do
-        local collider=type(hit)=="table" and hit.collider
-        local id=type(collider)=="table" and collider.id
-        if not id or (id~=owner and (not ctx.bodies[id] or (target and target~=id))) then
-            p.clearAt=nil
-            return false,"filtre"
-        end
-        if id~=owner then target=id end
+    local hits=type(result.contacts)=="table" and result.contacts or nil
+    local entities=type(result.entities)=="table" and (not hits or not next(hits))
+    if entities then hits=result.entities end
+    if all then
+        local hit=next(hits)~=nil
+        return true,hit and "TOUT intersection" or "TOUT libre",hit
     end
-    if not target then
-        p.clearAt=now
+    local kind,seen=nil,{}
+    for _,hit in pairs(hits) do
+        local other=type(hit)=="table" and (entities and hit or hit.collider)
+        local id=type(other)=="table" and other.id
+        if not id then return false,"filtre inconnu" end
+        if id~=owner and id~=held and not seen[id] then
+            local body=System.GetEntity(id)
+            local reason=body and body.id==id and bodyKind(body)
+            if not reason then return false,"filtre "..tostring(body and body.class or "absent") end
+            seen[id]=true
+            kind=kind or reason
+        end
+    end
+    if not kind then
+        p.clear=true
         return false,"pret"
     end
-    local body=System.GetEntity(target)
-    if not body or body.id~=target or not corpse(body) then
-        p.clearAt=nil
-        return false,"filtre"
-    end
-    if not p.clearAt or p.clearAt<ctx.bodies[target] then return false,"ecarter" end
-    return true,"contact"
+    -- Do not switch on a newly spawned or teleported shape inside a body.
+    -- An already tracking shape can contact a body as soon as it falls.
+    if not p.clear then return false,"ecarter" end
+    return true,"contact "..kind,true
 end
 
 local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
@@ -80,23 +94,24 @@ local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
         for i=0,p.parts-1 do must(e,"DrawSlot",i,cfg.visible) end
         p.visible=cfg.visible
     end
-    if seg.passive or not next(ctx.bodies) then collisionGate(p,e,false) end
-    local enable,label=false,"recalage"
+    if seg.passive then collisionGate(p,e,false) end
+    local enable,label,hit=false,"recalage",false
     if follow(p,e,seg,dt) then
         if seg.passive then
-            p.clearAt=nil
+            p.clear=false
             label="suivi temporaire"
         else
-            enable,label=eligibleOverlap(ctx,e,owner,p,now)
+            enable,label,hit=eligibleOverlap(ctx,e,owner,p,state.worldId)
         end
     end
-    local was=p.enabled
     collisionGate(p,e,enable)
     ctx.ready=ctx.ready+1
-    if enable and not was then
+    if enable then ctx.enabled=ctx.enabled+1 end
+    if hit and not p.intersecting then
         ctx.count=ctx.count+1
-        onContact(ctx,p.parts,now,isPlayer,mode)
+        onContact(ctx,p.parts,now,isPlayer,label.." | "..mode)
     end
+    p.intersecting=hit
     local shape=p.shape==1 and " spheres" or " cubes"
     return label.." "..p.parts..shape.." | "..mode
 end
@@ -106,7 +121,7 @@ local function holder(ctx,e,hero,now,onContact)
     local isPlayer=e.id==hero.id
     local root=vector(optional(e,"GetWorldPos"))
     if not root then return end
-    if yes(optional(e.human,"IsMounted")) then return end
+    if yes(optional(e.human,"IsMounted")) or carrying(e) then return end
     if not isPlayer and (excluded(e) or life(e)~="live") then return end
     if yes(optional(e.actor,"IsDead")) or yes(optional(e.actor,"IsUnconscious")) then return end
     local carrier=ctx.holders[e.id]
@@ -152,12 +167,13 @@ local function holder(ctx,e,hero,now,onContact)
 end
 
 local function contacts(ctx,hero,live,now,onContact,warn)
-    if cfg.contact==0 then
+    local carry=carrying(hero)
+    if cfg.contact==0 or carry then
         releaseAll(ctx)
-        ctx.detail="contacts desactives"
+        ctx.detail=carry and "portage | contacts suspendus" or "contacts desactives"
         return false
     end
-    ctx.warn,ctx.ready,ctx.detail=warn,0,"suivi inactif"
+    ctx.warn,ctx.ready,ctx.enabled,ctx.detail=warn,0,0,"suivi inactif"
     local function process(e)
         local ok,err=pcall(holder,ctx,e,hero,now,onContact)
         if not ok then

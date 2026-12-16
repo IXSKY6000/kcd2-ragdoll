@@ -8,7 +8,15 @@ import numpy as np
 import mujoco as mj
 from lupa.lua51 import LuaRuntime
 
-def model(proxy=""):
+def model(proxy="", crate=False):
+    if crate:
+        return mj.MjModel.from_xml_string("""
+        <mujoco><option timestep="0.002" integrator="implicitfast"/>
+        <worldbody>
+            <geom type="plane" size="5 5 .05" contype="2" conaffinity="1"/>
+            <body name="crate" pos="0 0 .11"><freejoint/>
+                <geom type="box" size=".1 .1 .1" mass="1" contype="1" conaffinity="2"/>
+            </body>""" + proxy + "</worldbody></mujoco>")
     xml = """
     <mujoco><option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
     <default>
@@ -61,20 +69,26 @@ def model(proxy=""):
     return mj.MjModel.from_xml_string(xml+"</body>"+proxy+"</worldbody></mujoco>")
 
 def simulate(package, sign, mode, period, reach, width):
-    # Let the mannequin come to rest before introducing the moving object.
-    m=model()
+    # Let the target settle before introducing the moving object.
+    crate=mode in ("crate","all")
+    m=model(crate=crate)
     d=mj.MjData(m)
     half=np.sqrt(.5)
-    d.qpos[2]=.16
-    d.qpos[3:7]=[half,half,0,0]
-    for side,direction in [("L",1),("R",-1)]:
-        j=m.body(side+"shoulder").jntadr[0]
-        a=m.jnt_qposadr[j]
-        d.qpos[a:a+4]=[half,0,direction*half,0]
-    mj.mj_step(m,d,nstep=800)
-    wrist="Lhand" if sign<0 else "Rhand"
-    elbow="Lelbow" if sign<0 else "Relbow"
-    anchor=(d.body(elbow).xpos+d.body(wrist).xpos)/2
+    if crate:
+        mj.mj_step(m,d,nstep=800)
+        wrist="crate"
+        anchor=d.body(wrist).xpos.copy()
+    else:
+        d.qpos[2]=.16
+        d.qpos[3:7]=[half,half,0,0]
+        for side,direction in [("L",1),("R",-1)]:
+            j=m.body(side+"shoulder").jntadr[0]
+            a=m.jnt_qposadr[j]
+            d.qpos[a:a+4]=[half,0,direction*half,0]
+        mj.mj_step(m,d,nstep=800)
+        wrist="Lhand" if sign<0 else "Rhand"
+        elbow="Lelbow" if sign<0 else "Relbow"
+        anchor=(d.body(elbow).xpos+d.body(wrist).xpos)/2
     initial=d.body(wrist).xpos.copy()
     lua=LuaRuntime(unpack_returned_tuples=True)
     with zipfile.ZipFile(package) as archive:
@@ -86,7 +100,7 @@ def simulate(package, sign, mode, period, reach, width):
     def arr(v):
         return np.array([v.x,v.y,v.z],dtype=float)
     g=lua.globals()
-    g.root=vec(*d.body("pelvis").xpos)
+    g.root=vec(*d.body("crate" if crate else "pelvis").xpos)
     g.reach,g.width=reach,width
     lua.execute("""
         time=0
@@ -114,6 +128,13 @@ def simulate(package, sign, mode, period, reach, width):
     g.report=logs.append
     lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
+    if crate:
+        # No NPC or working overlap query. Compare identical paths with and
+        # without the diagnostic using only the two masks from the packaged Lua.
+        g.entities[2]=None
+        g.badQuery=True
+        if mode=="all":
+            g.FedhoriaKCD.tout()
     base=anchor.copy()
     # Keep the tip 15 mm above the floor on contact passes for both model sizes.
     base[2]=reach+(.40 if mode=="miss" else .015)
@@ -131,7 +152,7 @@ def simulate(package, sign, mode, period, reach, width):
         mass=obj.mass/(len(obj.slots)+1)
         xml+=(f'<geom type="sphere" pos="{xyz}" size="{slot.scale/2}" '
               f'mass="{mass}" contype="4" conaffinity="1"/>')
-    new=model(xml+"</body>")
+    new=model(xml+"</body>",crate)
     state=mj.MjData(new)
     state.qpos[:m.nq]=d.qpos
     state.qvel[:m.nv]=d.qvel
@@ -140,6 +161,7 @@ def simulate(package, sign, mode, period, reach, width):
     start=m.ngeom
     m,d=new,state
     m.geom_conaffinity[start:]=0
+    m.geom_contype[start:]=0
     mj.mj_forward(m,d)
     assert abs(m.body("proxy").mass[0]-3)<1e-5
     def overlap():
@@ -174,15 +196,19 @@ def simulate(package, sign, mode, period, reach, width):
         d.qvel[-3:]=rotation.T @ arr(obj.spin)
         active+=int(obj.gate!=0)
         m.geom_conaffinity[start:]=1 if obj.gate else 0
+        m.geom_contype[start:]=2 if obj.surface else 0
         mj.mj_step(m,d,nstep=round(period/m.opt.timestep))
         travel.append(sign*(d.body(wrist).xpos[1]-initial[1]))
     peak=max(travel)
-    print(f"{reach:.3f}m {mode:7s} {wrist} dt={period:.3f}s active frames={active} wrist shift={peak:.3f}m")
-    if mode in ("touch","slow"):
+    print(f"{reach:.3f}m {mode:7s} {wrist} dt={period:.3f}s active frames={active} target shift={peak:.3f}m")
+    if mode in ("touch","slow","all"):
         assert active and .005<peak<.5,(logs,travel)
     else:
         assert active==0 and max(map(abs,travel))<.01,(logs,travel)
-    assert d.body("pelvis").xpos[2]<.20
+    if crate:
+        assert active==(len(travel) if mode=="all" else 0)
+    else:
+        assert d.body("pelvis").xpos[2]<.20
     assert not np.any(d.xfrc_applied) and not np.any(d.qfrc_applied)
 
 if __name__=="__main__":
@@ -193,6 +219,6 @@ if __name__=="__main__":
     package=build(False,flat=True)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","slow","miss","still","blocked"):
+            for mode in ("touch","slow","miss","still","blocked","crate","all"):
                 for reach,width in [(.85,.09),(.686,.06)]:
                     simulate(package,sign,mode,period,reach,width)

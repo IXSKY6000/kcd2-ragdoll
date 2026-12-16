@@ -7,7 +7,9 @@ local parameters={
     {"longueur",0.85,0.2,1.6,"Longueur estimee en metres si les dimensions manquent"},
     {"visible",1,0,1,"Montrer les formes de test",true},
     {"axe",3,1,3,"Axe local estime 1 X, 2 Y, 3 Z",true},
-    {"inverse",0,0,1,"Inverser le sens de l'axe estime",true}
+    {"inverse",0,0,1,"Inverser le sens de l'axe estime",true},
+    {"mort",1,0,1,"Interrompre la reaction de mort une fois",true},
+    {"tout",0,0,1,"Test des contacts avec tous les solides (fed_tout)",true}
 }
 local cfg={}
 local function defaults()

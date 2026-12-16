@@ -28,14 +28,17 @@ local function must(e,method,...)
     if not request(e,method,...) then error(method.." indisponible ou refuse",0) end
 end
 
--- Keep the shape out of ray tests and out of the other body's own queries.
--- The rigid body may initiate a collision only during a checked overlap.
+-- CryPhysics geom_colltype_solid. Allow contact from either direction,
+-- including sleeping and articulated bodies. Keep ray and blast tests out.
+local solid=0x0FFF-(geom_colltype_explosion or 4)
 local function collisionGate(p,e,enabled)
     if p.enabled==enabled then return end
+    local mask=enabled and solid or 0
     must(e,"SetPhysicParams",PHYSICPARAM_PART_FLAGS,{
-        flags_mask=65535,flags=0,flags_collider_mask=65535,
-        flags_collider=enabled and (geom_colltype0+geom_colltype_player) or 0
+        flags_mask=0xFFFF,flags=mask,
+        flags_collider_mask=0xFFFF,flags_collider=mask
     })
+    if enabled then request(e,"AwakePhysics",1) end
     p.enabled=enabled
 end
 
@@ -48,7 +51,7 @@ end
 local function createProxy(state,seg,now)
     if not (System.SpawnEntity and System.RemoveEntity and PE_RIGID
         and PHYSICPARAM_PART_FLAGS and PHYSICPARAM_COLLISION_CLASS and PHYSICPARAM_SIMULATION
-        and geom_colltype0 and geom_colltype_player and collision_class_living and gcc_player_all
+        and (cfg.tout==1 or gcc_player_all)
         and ENTITY_FLAG_NO_SAVE and ENTITY_FLAG_CLIENT_ONLY) then
         error("API physique incomplete",0)
     end
@@ -100,11 +103,17 @@ local function createProxy(state,seg,now)
     must(e,"Physicalize",-1,PE_RIGID,{mass=3/p.parts,density=-1,
         flags=(pef_ignore_areas or 0)+(pef_never_affect_triggers or 0)})
     collisionGate(p,e,false)
-    local ignore=collision_class_living+gcc_player_all+(gcc_player_type or 0)
-        +(gcc_ai or 0)+(gcc_animal or 0)+(gcc_horse or 0)+(gcc_item or 0)
-        +(collision_class_terrain or 0)+(gcc_rigid or 0)
-    must(e,"SetPhysicParams",PHYSICPARAM_COLLISION_CLASS,
-        {collisionClass=gcc_rigid or 0,collisionClassIgnore=ignore})
+    -- Clear geom_no_coll_response separately. Combining bit 24 and bit 0
+    -- would lose the low bit on script bridges that pass numbers as floats.
+    must(e,"SetPhysicParams",PHYSICPARAM_PART_FLAGS,{flags_mask=0x1000000,flags=0})
+    -- Avoid inheriting gcc_rigid or excluding gcc_ai on the temporary body.
+    -- NPCs can retain those classes after death. Clear both masks explicitly
+    -- since SetPhysicParams otherwise only ORs new bits into each mask.
+    local ignore=cfg.tout==1 and 0 or gcc_player_all+(gcc_player_type or 0)+(collision_class_terrain or 0)
+    must(e,"SetPhysicParams",PHYSICPARAM_COLLISION_CLASS,{
+        collisionClassUNSET=-1,collisionClassIgnoreUNSET=-1,
+        collisionClass=0,collisionClassIgnore=ignore
+    })
     must(e,"SetPhysicParams",PHYSICPARAM_SIMULATION,{
         gravity=zero,freefall_gravity=zero,mass=3,damping=1.5,freefall_damping=1.5,
         max_time_step=0.01,sleep_speed=0.01
@@ -139,7 +148,7 @@ local function follow(p,e,seg,dt)
     local catchup=length(delta)>0.30 or angle>1.05 or dt>0.12
     if catchup then
         collisionGate(p,e,false)
-        p.clearAt=nil
+        p.clear=false
         must(e,"SetVelocityEx",zero,zero)
         must(e,"SetDirectionVector",target)
         if request(e,"SetPos",mix(seg.a,seg.b,0.5)) then return false end

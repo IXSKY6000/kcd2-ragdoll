@@ -25,10 +25,10 @@ for diagnostic in (False, True):
         assert info.findtext("modid") == "fedhoria_kcd"
         suffix = "-TEST" if diagnostic else ""
         assert package.name == f'Fedhoria-KCD-{info.findtext("version")}{suffix}.zip'
-        cfg = outer.read("fedhoria_kcd/mod.cfg").decode().splitlines()
-        assert cfg[0] == "g_hitDeathReactions_disableRagdoll=0"
-        assert cfg[1:] == (["g_hitDeathReactions_enable=0", "wh_HitReaction_Enabled=0",
-                           "wh_cs_HitReactions=0"] if diagnostic else [])
+        cfg = outer.read("fedhoria_kcd/mod.cfg").decode().strip().splitlines()
+        assert cfg == (["g_hitDeathReactions_disableRagdoll=0", "g_hitDeathReactions_enable=0",
+                        "wh_HitReaction_Enabled=0",
+                        "wh_cs_HitReactions=0"] if diagnostic else [])
         raw = outer.read(outer.namelist()[1])
     # Simulate both installation methods and compare every resulting file.
     flat = build(diagnostic, flat=True)

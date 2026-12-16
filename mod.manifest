@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>PAPAYE - Prototype de collision physique indépendante et ragdolls natifs.</description>
+    <description>FIGUE - Prototype de collision physique indépendante et ragdolls natifs.</description>
     <author>IXSKY6000</author>
-    <version>0.12.0</version>
+    <version>0.13.0</version>
   </info>
 </kcd_mod>

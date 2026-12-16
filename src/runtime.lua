@@ -30,9 +30,9 @@ end
 
 local function onContact(context,n,t,isPlayer,mode)
     local who=isPlayer and "joueur" or "PNJ"
-    log(string.format("Contact #%d | %s | %s | forme %d volumes",context.count,who,mode,n))
+    log(string.format("Intersection #%d | %s | %s | forme %d volumes",context.count,who,mode,n))
     if t>=context.nextNotice then
-        notice("Contact physique "..who.." | "..mode)
+        notice("Intersection "..who.." | "..mode)
         context.nextNotice=t+0.65
     end
 end
@@ -49,10 +49,11 @@ end
 reset()
 
 function mod.status()
-    notice(string.format("PNJ %d | Chutes %d | Contacts %d",stats.nearby,stats.started,ctx.count))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d | %s",
+    notice(string.format("%s | formes actives %d/%d | intersections %d",
+        cfg.tout==1 and "TOUT" or "CORPS",ctx.enabled,ctx.ready,ctx.count))
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d actives=%d tout=%d | %s",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        ctx.count,ctx.probes,ctx.ready,ctx.detail))
+        ctx.count,ctx.probes,ctx.ready,ctx.enabled,cfg.tout,ctx.detail))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -65,7 +66,7 @@ function mod.power()
 end
 
 function mod.params()
-    log("fed_set <nom> <valeur> | fed_export | fed_reset")
+    log("fed_set <nom> <valeur> | fed_tout | fed_export | fed_reset")
     for _,p in ipairs(parameters) do
         log(string.format("%s=%g [%g..%g] %s",p[1],cfg[p[1]],p[3],p[4],p[5]))
     end
@@ -96,6 +97,20 @@ function mod.set(name,value,extra)
         end
     end
     log("Utilise fed_params puis fed_set contact 1")
+end
+
+-- One console command for both directions. Rebuild the temporary shapes so
+-- the diagnostic never reuses a previous collision-class filter.
+function mod.tout()
+    local enable=cfg.tout==0
+    if enable then
+        mod.set("actif",1)
+        mod.set("contact",1)
+    end
+    mod.set("tout",enable and 1 or 0)
+    local message=enable and "TOUT | tous les solides, y compris les vivants" or "CORPS | filtre retabli"
+    log(message)
+    notice(message)
 end
 
 function mod.reset()
@@ -132,8 +147,7 @@ local function observe(e,now,fresh)
     active[id]=s
     stats.started=stats.started+1
     local before=profileOf(e.actor)
-    local method=transition(e,s,1)
-    s.nextStage=2
+    local method=transition(e)
     local reason=crossed and "0 PV" or "IsDead"
     if not lastNotice or now-lastNotice>0.6 then
         s.showProfile=true
@@ -181,20 +195,10 @@ local function listenHits()
 end
 
 local function scan(hero,now)
-    local fresh,bodies={},{}
-    local function inspect(e)
-        observe(e,now,fresh)
-        -- Corpses already present in a save can receive contact. Never
-        -- restart their death transition or count a lethal hit twice.
-        if cfg.contact==1 and e and e.id and not active[e.id] and not fresh[e.id] and corpse(e) then
-            -- A newly eligible body must first be clear of each existing
-            -- shape. Being clear before a lethal hit does not count.
-            bodies[e.id]=ctx.bodies[e.id] or now
-        end
-    end
+    local fresh={}
     local function collect(list)
         for _,e in pairs(list or {}) do
-            local ok,err=pcall(inspect,e)
+            local ok,err=pcall(observe,e,now,fresh)
             if not ok then warn("observation",err) end
         end
     end
@@ -209,7 +213,6 @@ local function scan(hero,now)
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC"))
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC_Female"))
     end
-    ctx.bodies=bodies
     live=fresh
     stats.nearby=0
     for _ in pairs(live) do stats.nearby=stats.nearby+1 end
@@ -241,16 +244,7 @@ local function advance(id,s,now)
     if state~="dead" and not (s.crossed and source==s.source and hp and hp<=0) then return false end
     s.time=now
     local age=now-s.start
-    -- Give the actor transition a frame. If it is rejected or overwritten,
-    -- try the alternative binding, then physicalize the character slot once.
-    if s.nextStage and age>=(s.nextStage==2 and 0.045 or 0.115) then
-        local profile=profileOf(e.actor)
-        if profile~="ragdoll" and not s.slotUsed and (profile or (s.crossed and e.RagDollize)) then
-            local method=transition(e,s,s.nextStage)
-            log("Relais "..s.nextStage.." : "..method..", profil="..tostring(profileOf(e.actor)))
-        end
-        if s.nextStage==2 then s.nextStage=3 else s.nextStage=nil end
-    end
+    -- Observation only. Never retry a transition during pickup or release.
     if not s.measured and age>=0.19 then
         s.measured=true
         local v=vector(optional(e,"GetVelocity"))
@@ -312,6 +306,7 @@ function mod.start()
     generation=generation+1
     local session=generation
     bannerAt=nil
+    cfg.tout=0 -- Never carry the broad diagnostic over a game load.
     reset()
     listenHits()
     local function loop()
@@ -332,7 +327,7 @@ end
 log("Version chargee")
 if System.AddCCommand then
     pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set contact 1")
-    for key,help in pairs({os="Objet suivi et contacts",params="Afficher tous les reglages",export="Exporter dans kcd.log",
+    for key,help in pairs({tout="Basculer entre les corps et tous les solides",os="Objet suivi et contacts",params="Afficher tous les reglages",export="Exporter dans kcd.log",
         reset="Restaurer les reglages par defaut",status="Etat du controleur",toggle="Activer ou suspendre",power="Changer la force"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
     end

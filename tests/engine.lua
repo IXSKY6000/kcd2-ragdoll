@@ -1,7 +1,8 @@
 -- Simulated KCD entity bindings shared with the optional physics test.
 return function(g)
     g.ENTITY_FLAG_NO_SAVE,g.ENTITY_FLAG_CLIENT_ONLY=32768,256
-    g.geom_colltype0,g.geom_colltype_player=1,2
+    g.geom_colltype0,g.geom_colltype_player,g.geom_colltype_explosion=1,2,4
+    g.ent_sleeping_rigid,g.ent_rigid,g.ent_living,g.ent_independent=2,4,8,16
     g.collision_class_living,g.gcc_player_all,g.gcc_rigid=4,3072,32768
     g.gcc_ai,g.collision_class_terrain=131072,1
     g.PHYSICPARAM_PART_FLAGS,g.PHYSICPARAM_COLLISION_CLASS,g.PHYSICPARAM_SIMULATION=16,21,5
@@ -43,11 +44,20 @@ return function(g)
         end
         function e:SetPhysicParams(key,p)
             if key==16 then
-                assert(p.flags==0 and p.flags_mask==65535 and p.flags_collider_mask==65535)
+                if p.flags_mask==0x1000000 then
+                    assert(p.flags==0 and self.gate==0)
+                    self.solid=true
+                    return
+                end
+                assert(p.flags==p.flags_collider and (p.flags==0 or p.flags==4091))
+                assert(p.flags_mask==0xFFFF and p.flags_collider_mask==65535)
+                self.surface=p.flags
                 self.gate=p.flags_collider
                 self.changes=self.changes+1
             elseif key==21 then
                 if g.badFilter then return false end
+                assert(p.collisionClassUNSET==-1 and p.collisionClassIgnoreUNSET==-1)
+                assert(p.collisionClass==0)
                 self.filter=p.collisionClassIgnore
             elseif key==5 then
                 assert(p.gravity.z==0 and p.freefall_gravity.z==0)
@@ -55,7 +65,8 @@ return function(g)
             else error("unknown physics parameter") end
         end
         function e:CheckCollisions(mask,types)
-            assert(mask==287 and types==3)
+            assert((mask==30 or mask==287) and types==4091)
+            self.queryMask=mask
             if g.badQuery then error("missing binding") end
             if g.overlap then return g.overlap() end
             return {contacts=g.hits}

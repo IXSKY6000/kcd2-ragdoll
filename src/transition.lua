@@ -41,29 +41,31 @@ local function request(obj,key,...)
     return ok and result~=false
 end
 
--- Stop the queued upper layers as well as the base animation. Preserve a
--- working actor profile. Slot physicalization is the last fallback, once.
-local function transition(e,s,stage)
+-- GetLinkedEntity and GetParent normally return an entity table or nil.
+-- Do not interfere with an actor attached to a carrier.
+local function attached(e)
+    local parent=optional(e,"GetParent")
+    local link=optional(e.actor,"GetLinkedEntity")
+    return type(parent)=="table" or type(link)=="table"
+end
+
+local function carrying(e)
+    return e and yes(optional(e.actor,"IsCarryingCorpse"))
+end
+
+-- The game owns the skeleton, movement control and physical profile throughout
+-- death, pickup and release. Interrupt a fresh death reaction only once.
+local function transition(e)
+    if cfg.mort==0 or attached(e) or carrying(e) or carrying(player or g_localActor)
+        or yes(optional(e.actor,"IsUnconscious")) then
+        return "natif"
+    end
     local profile=profileOf(e.actor)
-    if stage==1 and (s.crossed or profile~="ragdoll") then
-        request(e.actor,"SetMovementControlledByAnimation",false)
-        request(e,"StopAnimation",0,-1)
+    if profile=="ragdoll" or profile=="sleep" then return "natif" end
+    local reaction=e.hitDeathReactions
+    if type(reaction)=="table" and request(reaction.binds or reaction,"EndCurrentReaction") then
+        return "fin reaction"
     end
-    if profile=="ragdoll" then return "natif" end
-    if stage>1 and (stage==2 or e.RagDollize) then request(e,"StopAnimation",0,-1) end
-    local function useSlot()
-        if s.slotUsed or not e.RagDollize then return "aucun" end
-        s.slotUsed=true
-        if request(e,"RagDollize",0) then return "slot 0" end
-        return "refus slot 0"
-    end
-    if stage==3 then return useSlot() end
-    if stage==1 and request(e.actor,"SetPhysicalizationProfile","ragdoll") then
-        return "SetPhysicalizationProfile"
-    end
-    if request(e.actor,"RagDollize") then return "RagDollize" end
-    if stage==2 and request(e.actor,"SetPhysicalizationProfile","ragdoll") then
-        return "SetPhysicalizationProfile"
-    end
-    return useSlot()
+    if request(e,"StopAnimation",0,-1) then return "animation interrompue" end
+    return "natif"
 end
