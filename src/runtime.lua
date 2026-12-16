@@ -23,16 +23,25 @@ local function warn(context,message)
     log(context.." : "..tostring(message))
 end
 local ctx
+local function reportMotion(message,show)
+    log(message)
+    if show then
+        notice(message)
+        ctx.lastMotion=message
+    end
+end
 function mod.os()
     notice(ctx.detail)
     log(string.format("Objet | %s | formes=%d | tests=%d | contacts=%d | poussees=%d | %s",
         ctx.detail,ctx.ready,ctx.probes,ctx.count,ctx.pushes,ctx.lastPush or "aucune poussee"))
+    if ctx.lastMotion then log(ctx.lastMotion) end
 end
 
 local function onContact(context,c,magnitude,parts,t,isPlayer)
     local who=isPlayer and "joueur" or "PNJ"
     local info=string.format("Poussee %s | boule %d/%d | x%g | %.2f Ns",
         who,c.index+1,parts,cfg.force,magnitude)
+    if c.motion then info=info.." | "..c.motion end
     local v,pos=c.velocity,c.point
     context.lastPush=string.format("%s | %s | partie %d | point=(%.3f,%.3f,%.3f) | v=(%.2f,%.2f,%.2f)",
         info,c.source,c.part,pos.x,pos.y,pos.z,v.x,v.y,v.z)
@@ -47,7 +56,7 @@ local function reset()
     releaseAll(ctx)
     live,active={},{}
     stats={scans=0,nearby=0,started=0}
-    ctx=newContacts()
+    ctx=newContacts(reportMotion)
     nextScan,lastTime=0,nil
     lastNotice=nil
     warned={}
@@ -95,6 +104,7 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
+            if name=="force" and cfg.force~=n then ctx.flights,ctx.hits={},{} end
             -- A gain change must not recreate or re-arm an overlapping sensor.
             if name~="visible" and name~="force" and name~="tout" and name~="mort" and cfg[name]~=n then releaseAll(ctx) end
             cfg[name]=n
@@ -151,6 +161,7 @@ local function observe(e,now,fresh,stage)
     live[id]=nil
     local s={start=now,time=now,crossed=crossed,source=source}
     active[id]=s
+    ctx.falls[id],ctx.near[id]=now,true
     stats.started=stats.started+1
     local before=profileOf(e.actor)
     local method
@@ -172,7 +183,15 @@ local function beforeHit(hit)
     local hero=player or g_localActor
     if not hit or not hero or cfg.actif==0 or FedhoriaKCD~=mod then return end
     local id=type(hit.target)=="table" and hit.target.id or hit.targetId
-    if not id or active[id] then return end
+    if not id then return end
+    if cfg.contact==1 and cfg.force>2 then
+        local shooter=hit.shooterId or (type(hit.shooter)=="table" and hit.shooter.id)
+        local pos=vector(hit.pos)
+        if shooter and ctx.holders[shooter] and pos and dot(pos,pos)>0 then
+            ctx.hits[id]={at=nowSeconds(),owner=shooter,point=pos,dir=vector(hit.dir),part=hit.ipart}
+        end
+    end
+    if active[id] then return end
     if cfg.mort==2 then
         local e=System.GetEntity(id)
         if not e or e.id~=id or excluded(e) then return end
@@ -227,10 +246,15 @@ end
 
 local function scan(hero,now)
     local fresh={}
+    ctx.near={}
     local function collect(list)
         for _,e in pairs(list or {}) do
             local ok,err=pcall(observe,e,now,fresh)
             if not ok then warn("observation",err) end
+            -- Narrow the fallback list once per scan, not per moving item.
+            if ok and e and e.id and (e.actor or e.class=="DeadBody" or e.type=="DeadBody") then
+                if not fresh[e.id] or (cfg.force>2 and bodyKind(e)) then ctx.near[e.id]=true end
+            end
         end
     end
     local pos=hero:GetWorldPos()
@@ -255,6 +279,9 @@ local function scan(hero,now)
         end
     end
     live=fresh
+    for id in pairs(ctx.rigs) do
+        if not ctx.near[id] then ctx.rigs[id]=nil end
+    end
     stats.nearby=0
     for _ in pairs(live) do stats.nearby=stats.nearby+1 end
     stats.scans=stats.scans+1
@@ -311,7 +338,7 @@ local function tick()
     local hero=player or g_localActor
     if cfg.actif==0 or not hero then
         releaseAll(ctx)
-        live,active,ctx={},{},newContacts()
+        live,active,ctx={},{},newContacts(reportMotion)
         return 400
     end
     local now=nowSeconds()
@@ -345,7 +372,7 @@ local function tick()
         notice("Capteurs prets")
         log("Capteurs prets | "..ctx.detail)
     end
-    if tracking or next(live) or next(active) then return 16 end
+    if tracking or next(live) or next(active) or next(ctx.flights) then return 16 end
     return 100
 end
 
@@ -363,7 +390,7 @@ function mod.start()
         if not ok then
             warn("boucle",delay)
             releaseAll(ctx)
-            live,active,ctx={},{},newContacts()
+            live,active,ctx={},{},newContacts(reportMotion)
             delay=1000
         end
         Script.SetTimer(delay,loop)

@@ -1,19 +1,3 @@
--- Classify the actual collider, independently of the 30 m death-polling
--- list. Saved, sleeping, knocked-out and newly fallen bodies all matter.
-local function bodyKind(e)
-    if not e or not e.id or e.player or (player and player.id==e.id)
-        or (g_localActor and g_localActor.id==e.id) then return end
-    if yes(optional(e,"IsHidden")) or yes(optional(e.human,"IsMounted")) or attached(e) or carrying(e) then return end
-    if e.class=="DeadBody" or e.type=="DeadBody" then return "DeadBody" end
-    if not e.actor or (e.Properties and (yes(e.Properties.bIsDummy) or e.Properties.ControlProfile==1)) then return end
-    if yes(optional(e.actor,"IsDead")) then return "mort" end
-    if yes(optional(e.actor,"IsUnconscious")) then return "KO" end
-    local profile=profileOf(e.actor)
-    if profile=="ragdoll" or profile=="sleep" then return profile end
-    local hp=health(e)
-    if hp and hp<=0 then return "0 PV" end
-end
-
 local dynamic=(ent_sleeping_rigid or 2)+(ent_rigid or 4)+(ent_living or 8)+(ent_independent or 16)
 
 local function targetKind(body)
@@ -73,7 +57,8 @@ local function swept(ctx,owner,item,a,delta)
     return id,point,partNumber(h.partid or h.partId)
 end
 
-local function sense(ctx,p,e,owner,item,centers,now,onContact,isPlayer)
+local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
+    local owner=holder.id
     local dt=now-p.time
     local prev=p.centers
     local valid=prev and dt>=0.004 and dt<=0.10
@@ -83,7 +68,7 @@ local function sense(ctx,p,e,owner,item,centers,now,onContact,isPlayer)
         valid=distance<=math.min(1.05,dt*32)
     end
     local touched,choices,latched={},{},{}
-    local function consider(id,index,point,part,source)
+    local function consider(id,index,point,part,source,measured)
         if not id or id==owner or id==item or id==p.id then return end
         if not touched[id] then
             local body=System.GetEntity(id)
@@ -96,12 +81,12 @@ local function sense(ctx,p,e,owner,item,centers,now,onContact,isPlayer)
             return
         end
         if not index or not point or dot(point,point)==0 then return end
-        local velocity=mul(sub(centers[index],prev[index]),1/dt)
+        local velocity=measured or mul(sub(centers[index],prev[index]),1/dt)
         local speed=length(velocity)
         if speed<0.2 then return end
         local old=choices[id]
         if old and (old.source=="surface" and source=="trajet" or old.speed>=speed) then return end
-        choices[id]={index=index,point=point,part=part or -1,velocity=velocity,speed=speed,source=source}
+        choices[id]={index=index,point=point,part=partNumber(part) or -1,velocity=velocity,speed=speed,source=source}
     end
 
     ctx.probes=ctx.probes+1
@@ -125,11 +110,16 @@ local function sense(ctx,p,e,owner,item,centers,now,onContact,isPlayer)
         for i=0,p.parts-1 do
             local delta=sub(centers[i],prev[i])
             local travel=length(delta)
-            if travel>=dt*0.2 and (not precise or travel>1.5*p.radius) then
+            if travel>=dt*0.2 and (not precise or travel>1.5*p.radius or cfg.force>2) then
                 local id,point,part=swept(ctx,owner,item,prev[i],delta)
                 if id then consider(id,i,point,part,"trajet") end
             end
         end
+    end
+    if valid and cfg.force>2 then
+        extraContacts(ctx,p,owner,centers,prev,dt,now,choices,consider)
+    else
+        p.recent=nil
     end
     -- One entry per body. A single contact patch may span several slots
     -- and generate many records, even on a stationary object.
@@ -143,12 +133,17 @@ local function sense(ctx,p,e,owner,item,centers,now,onContact,isPlayer)
             local scale=math.min(2.5,mass or 2.5)
             local magnitude=math.min(35,scale*c.speed*cfg.force)
             latched[id]=true
-            ctx.cooldown[id]=now+0.12
-            if body.AddImpulse then request(body,"AwakePhysics",1) end
-            if request(body,"AddImpulse",c.part,c.point,unit(c.velocity),magnitude) then
+            local strong=kind~="objet" and cfg.force>2
+            if strong then magnitude=math.min(magnitude,12) end
+            ctx.cooldown[id]=now+(strong and .40 or .12)
+            ctx.hits[id]=nil
+            if body.AddImpulse or strong then request(body,"AwakePhysics",1) end
+            local launched=strong and launch(ctx,body,holder,c,now)
+            local localPush=request(body,"AddImpulse",c.part,c.point,unit(c.velocity),magnitude)
+            if localPush or launched then
                 ctx.pushes=ctx.pushes+1
                 label="poussee"
-                onContact(ctx,c,magnitude,p.parts,now,isPlayer)
+                onContact(ctx,c,localPush and magnitude or 0,p.parts,now,isPlayer)
             else
                 label="impulsion refusee"
                 ctx.warn("impulsion","AddImpulse indisponible ou refuse")

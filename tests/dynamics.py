@@ -71,12 +71,18 @@ def model(proxy="", crate=False):
 def simulate(package, sign, mode, period, reach, width):
     # Let the target settle before introducing the moving object.
     crate=mode in ("crate","all")
+    strong=mode in ("launch","fresh")
+    fresh=mode=="fresh"
     m=model(crate=crate)
     d=mj.MjData(m)
     half=np.sqrt(.5)
     if crate:
         mj.mj_step(m,d,nstep=800)
         wrist="crate"
+        anchor=d.body(wrist).xpos.copy()
+    elif fresh:
+        mj.mj_forward(m,d)
+        wrist="pelvis"
         anchor=d.body(wrist).xpos.copy()
     else:
         d.qpos[2]=.16
@@ -139,9 +145,21 @@ def simulate(package, sign, mode, period, reach, width):
         g.FedhoriaKCD.set("force",0)
     if mode=="double":
         g.FedhoriaKCD.set("force",2)
+    if strong:
+        g.FedhoriaKCD.set("force",10)
+        g.fresh=fresh
+        lua.execute("""
+            function npc.actor:IsDead() return not fresh or time>=.16 end
+            function npc.actor:GetPhysicalizationProfile() return self:IsDead() and "ragdoll" or "alive" end
+            function npc:GetCenterOfMassPos() return com end
+            function npc:GetVelocity() return velocity end
+            function npc:SetVelocity(v) launch(v) end
+        """)
     base=anchor.copy()
     # Keep the tip 15 mm above the floor on contact passes for both model sizes.
     base[2]=reach+(.40 if mode=="miss" else .015)
+    if fresh:
+        base[2]=reach+.84
     base[1]-=.20*sign
     g.base=vec(*base)
     g.callback()
@@ -164,6 +182,16 @@ def simulate(package, sign, mode, period, reach, width):
     state.qpos[-4:]=[half,-half,0,0]
     start=m.ngeom
     m,d=new,state
+    mj.mj_forward(m,d)
+    launches=[]
+    pelvis=m.body("pelvis").id if strong else None
+    if strong:
+        origin=d.subtree_com[pelvis].copy()
+        def launch(v):
+            d.qvel[:3]=arr(v)
+            d.qvel[3:-6]=0
+            launches.append(arr(v))
+        g.launch=launch
     assert np.all(m.geom_contype[start:]==0) and np.all(m.geom_conaffinity[start:]==0)
     impulses=[]
     pending=[]
@@ -192,18 +220,21 @@ def simulate(package, sign, mode, period, reach, width):
     g.receive=impulse
     lua.execute("function npc:AddImpulse(...) receive(...) end")
     travel=[]
-    for step in range(1,int(1.05/period)):
+    for step in range(1,int((2.1 if strong else 1.05)/period)):
         g.time=step*period
         if mode!="still":
             speed=.55 if mode=="slow" else 1.4
             base[1]=anchor[1]+sign*np.clip((g.time-.12)*speed-.20,-.20,.13)
         g.base=vec(*base)
+        if strong:
+            g.com=vec(*d.subtree_com[pelvis])
+            g.velocity=vec(*d.qvel[:3])
         g.callback()
         assert g.spawns==1 and not obj.destroyed and obj.gate==0 and obj.surface==0 and obj.passive,logs
         assert np.allclose(arr(obj.axis),[0,0,-1])
         assert len(pending)<=1
         for part,point,direction,n in pending:
-            assert any(j==part and np.allclose(pt,point) for j,pt in points)
+            assert any(j==part and np.allclose(pt,point) for j,pt in points), (part,point,logs)
             assert np.allclose(direction,[0,sign,0])
             assert 0<n<=35
             # Apply exactly the recorded local impulse over one simulation step.
@@ -216,6 +247,13 @@ def simulate(package, sign, mode, period, reach, width):
         mj.mj_step(m,d,nstep=round(period/m.opt.timestep)-1)
         travel.append(sign*(d.body(wrist).xpos[1]-initial[1]))
     peak=max(travel)
+    if strong:
+        shift=sign*(d.subtree_com[pelvis,1]-origin[1])
+        print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m")
+        assert len(launches)==len(impulses)==1,(logs,launches,impulses)
+        assert any("Deplacement horizontal" in msg for msg in logs),logs
+        assert 4.3<shift<5.7,(shift,logs)
+        return
     print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s impulses={impulses} target shift={peak:.3f}m")
     if mode in ("touch","slow","all","double"):
         assert impulses and .002<peak<1.5,(logs,peak)
@@ -234,6 +272,6 @@ if __name__=="__main__":
     package=build(False,flat=True)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","slow","double","miss","still","disabled","crate","all"):
+            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh"):
                 for reach,width in [(.85,.09),(.686,.06)]:
                     simulate(package,sign,mode,period,reach,width)

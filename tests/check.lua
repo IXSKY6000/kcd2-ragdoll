@@ -88,7 +88,7 @@ local function world()
         function e:GetVelocity() return self.velocity end
         e.launches={}
         function e:SetVelocity(velocity)
-            assert(self.dead or self.hp==0)
+            assert(self.dead or self.hp==0 or self.out)
             table.insert(self.launches,velocity)
         end
         function e:GetDirectionVector() return front end
@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("LITCHI 0.16.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("PECHE 0.17.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="LITCHI")
-    local label="Fedhoria LITCHI 0.16.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="PECHE")
+    local label="Fedhoria PECHE 0.17.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -606,8 +606,8 @@ local function scene(owner,side)
     return game,carrier,body,obj
 end
 
-check("no forced velocities, solver overrides, attachment changes or damage writes",function()
-    for _,api in ipairs({"SetVelocity","SetCVar","WeaponSolver","PhysicalizeAttachment","CreateHit",
+check("no teleports, solver overrides, attachment changes or damage writes",function()
+    for _,api in ipairs({"SetCVar","WeaponSolver","PhysicalizeAttachment","CreateHit",
         "ServerHit","SetAttachment","SetWorldPos","AttachChild","SetHealth",
         'request(e,"SetPhysicalizationProfile"', "SetMovementControlledByAnimation", 'request(e,"RagDollize"', 'e:RagDollize'}) do
         assert(not source:find(api,1,true),api)
@@ -1054,7 +1054,8 @@ check("gain is live, accepts comma decimals, zero and bounded large values",func
         if gain=="0" then assert(#b.pushes==0 and b.wakes==0)
         else
             local factor=({["0,5"]=.5,["2"]=2,["10"]=10})[gain] or 1
-            near(b.pushes[1].n,math.min(35,5*factor))
+            near(b.pushes[1].n,math.min(factor>2 and 12 or 35,5*factor))
+            assert(#b.launches==(factor>2 and 1 or 0))
             near(b.pushes[1].dir.x,1)
         end
     end
@@ -1243,6 +1244,179 @@ check("equivalent world motion gives the same impulse at different frame interva
         g:wait(dt+.001)
         near(b.pushes[1].n,5)
     end
+end)
+
+local function high()
+    local g,e,b=scene()
+    g.FedhoriaKCD.set("force",10)
+    g:wait(.12)
+    return g,e,b
+end
+
+check("x10 combines a surface impulse with measured whole-body motion once",function()
+    local g,e,b=high()
+    local pos=v(10,10,.4)
+    function b:GetCenterOfMassPos() return pos end
+    function b:SetVelocity(velocity)
+        self.velocity=velocity
+        self.launches[#self.launches+1]=velocity
+    end
+    e.base.x=e.base.x+.032
+    g:overlapBody(5,27,v(-.043,.39,.214))
+    g:wait(.02)
+    assert(#b.launches==1 and #b.pushes==1 and b.wakes==1)
+    near(b.velocity.x,6.1)
+    near(b.velocity.z,2.65)
+    near(b.pushes[1].pos.y,.39)
+    assert(b.pushes[1].part==27)
+    assert(g:cmd("os"):find("SetVelocity"))
+    g:wait(.20)
+    pos.x=15.03
+    g:wait(1.25)
+    assert(#b.launches==1 and b.wakes==1 and #b.pushes==1)
+    assert(table.concat(g.hud," "):find("Deplacement horizontal 5.03 m",1,true))
+end)
+
+check("silent velocity rejection escalates once per stage then stops",function()
+    local g,e,b=high()
+    local alt,center=0,0
+    function b:SetVelocityEx(velocity,spin)
+        assert(mag(spin)==0 and velocity.x>6)
+        alt=alt+1
+    end
+    function b:GetMass() return 75 end
+    local old=b.AddImpulse
+    function b:AddImpulse(part,point,dir,n)
+        if part~=-1 then return old(self,part,point,dir,n) end
+        assert(mag(point)==0)
+        near(n,75*mag(self.launches[1]))
+        center=center+1
+    end
+    e.base.x=e.base.x+.032
+    g:overlapBody()
+    g:wait(.12)
+    assert(#b.launches==1 and alt+center==0)
+    g:wait(.08)
+    assert(alt==1 and center==0)
+    g:wait(2)
+    assert(alt==1 and center==1 and #b.pushes==1 and #b.launches==1)
+    assert(g:cmd("os"):find("Deplacement horizontal 0.00 m",1,true))
+end)
+
+check("missing primary method can use SetVelocityEx or the mass-based impulse immediately",function()
+    for _,alt in ipairs({true,false}) do
+        local g,e,b=high()
+        b.SetVelocity=nil
+        local calls=0
+        if alt then
+            b.AddImpulse=nil
+            function b:SetVelocityEx(velocity,spin)
+                calls=calls+1
+                self.velocity=velocity
+                assert(mag(spin)==0 and velocity.x>6)
+            end
+        else
+            function b:AddImpulse(part,point,dir,n)
+                if part==-1 and mag(point)==0 and n>400 then calls=calls+1 end
+            end
+        end
+        e.base.x=e.base.x+.032
+        g:overlapBody()
+        g:wait(.03)
+        assert(calls==1)
+        g:wait(.5)
+        assert(calls==1 and g:cmd("status"):find("poussees=1"))
+    end
+end)
+
+check("a pending retry cannot affect a carried, released, healed or stale body",function()
+    for _,cause in ipairs({"carry","linked","reload","zero","disabled","live","missing","delayed","motion"}) do
+        local g,e,b=high()
+        e.base.x=e.base.x+.032
+        g:overlapBody()
+        g:wait(.02)
+        assert(#b.launches==1)
+        g.hits={}
+        if cause=="carry" then e.actor={IsCarryingCorpse=function() return true end}
+        elseif cause=="linked" then function b:GetParent() return e end
+        elseif cause=="reload" then g.restart()
+        elseif cause=="zero" then g.FedhoriaKCD.set("force",0)
+        elseif cause=="disabled" then g.FedhoriaKCD.set("contact",0)
+        elseif cause=="live" then b.profile,b.dead="alive",false
+        elseif cause=="missing" then g.entities[2]=nil
+        elseif cause=="delayed" then g.queue[1].due=g.time+.36
+        else function b:GetWorldPos() return v(.7,0,0) end end
+        g:wait(.07)
+        e.actor,b.GetParent=nil,nil
+        g:wait(.6)
+        assert(#b.launches==1 and b.wakes==1 and #b.pushes==1,cause)
+    end
+end)
+
+check("tracked fatal hit still launches after the sphere stops, before the next proximity scan",function()
+    local g,e,b=high()
+    b.dead,b.profile=false,"alive"
+    setHealth(b,20)
+    g:wait(.11)
+    e.base.x=e.base.x+.06
+    g:wait(.016)
+    b.hp=0
+    g.SinglePlayer.Client:OnHit({target=b,shooterId=e.id,pos=v(-.05,.39,.2),ipart=8})
+    assert(b.profile=="ragdoll" and b.stops==1)
+    g:wait(.02)
+    assert(#b.launches==1 and #b.pushes==1 and b.pushes[1].part==8)
+    near(b.launches[1].x,5.55)
+    near(b.launches[1].z,2.1)
+    assert(g:cmd("os"):find("OnHit"))
+end)
+
+check("a hit fallback needs a held sensor, a matching shooter, a nearby point and an eligible target",function()
+    for _,cause in ipairs({"wrong","far","live","missing","holstered","correct"}) do
+        local g,e,b=high()
+        if cause=="live" then b.profile,b.dead="alive",false end
+        if cause=="holstered" then e.drawn=false end
+        local hit={target=b,shooterId=cause=="wrong" and 14 or e.id,
+            pos=v(-.08,cause=="far" and 15 or .39,.2),dir=v(0,0,-1)}
+        if cause=="missing" then hit.pos=nil end
+        g.SinglePlayer.Client:OnHit(hit)
+        g:wait(.045)
+        assert(#b.launches==(cause=="correct" and 1 or 0),cause)
+        if cause=="correct" then assert(b.launches[1].y>5 and b.launches[1].z>0) end
+    end
+end)
+
+check("empty physics queries can use an actual joint, never a remote body or a jump in pose",function()
+    for _,cause in ipairs({"joint","far","jump","still","carry","disabled","KO"}) do
+        local g,e,b=high()
+        g.badQuery=true
+        g.Physics=nil
+        if cause=="carry" then function b:GetParent() return e end end
+        if cause=="disabled" then g.FedhoriaKCD.set("force",0) end
+        if cause=="KO" then b.dead,b.out,b.profile=false,true,"sleep" end
+        if cause=="far" then
+            for _,p in pairs(b.p) do p.x=p.x+2 end
+        end
+        if cause~="still" then e.base.x=e.base.x+(cause=="jump" and .96 or .035) end
+        g:wait(.02)
+        local expected=cause=="joint" or cause=="KO"
+        assert(#b.launches==(expected and 1 or 0),cause)
+        if expected then assert(g:cmd("os"):find("squelette")) end
+    end
+end)
+
+check("x10 never projects living actors, the player or props in diagnostic mode",function()
+    local g,e,b=high()
+    b.dead,b.profile=false,"alive"
+    g:cmd("tout")
+    local count=0
+    local obj={id=11,class="BasicEntity",GetMass=function() return 5 end,
+        SetVelocity=function() count=count+1 end,AddImpulse=function() count=count+10 end}
+    g.entities[obj.id]=obj
+    function e:SetVelocity() count=count+100 end
+    g.hits={{collider=obj,partid0=3},{collider=b,partid0=4},{collider=e,partid0=2}}
+    e.base.x=e.base.x+.032
+    g:wait(.4)
+    assert(count==10 and #b.launches==0 and #b.pushes==0)
 end)
 
 print(total.." tests passed")

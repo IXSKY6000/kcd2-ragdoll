@@ -1,5 +1,6 @@
-local function newContacts()
-    return {holders={},cooldown={},count=0,probes=0,ready=0,pushes=0,detail="en attente",nextNotice=0}
+local function newContacts(report)
+    return {holders={},cooldown={},flights={},falls={},near={},rigs={},hits={},report=report,
+        count=0,probes=0,ready=0,pushes=0,detail="en attente",nextNotice=0}
 end
 
 local function releaseCarrier(carrier)
@@ -10,6 +11,7 @@ local function releaseAll(ctx)
     if not ctx then return end
     for _,carrier in pairs(ctx.holders) do releaseCarrier(carrier) end
     ctx.holders={}
+    ctx.flights,ctx.hits={},{}
     ctx.ready,ctx.cooldown=0,{}
 end
 
@@ -35,7 +37,7 @@ local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
     local centers=follow(p,e,seg)
     local label="suivi temporaire"
     if seg.passive then
-        p.centers,p.latched=nil,{}
+        p.centers,p.latched,p.recent=nil,{},nil
     else
         label=sense(ctx,p,e,owner,state.worldId,centers,now,onContact,isPlayer)
         p.centers=centers
@@ -81,7 +83,7 @@ local function holder(ctx,e,hero,now,onContact)
                 seg,mode=nil,"objet range"
             end
         end
-        local ok,detail=pcall(track,ctx,state,seg,e.id,now,onContact,isPlayer,mode)
+        local ok,detail=pcall(track,ctx,state,seg,e,now,onContact,isPlayer,mode)
         if not ok then
             local fallback=not state.shape and (detail=="volume physique absent" or detail=="geometrie absente"
                 or detail=="primitive introuvable ou invalide" or detail=="dimensions absentes"
@@ -104,6 +106,10 @@ local function contacts(ctx,hero,live,now,onContact,warn)
         return false
     end
     ctx.warn,ctx.ready,ctx.detail=warn,0,"suivi inactif"
+    followLaunches(ctx,now)
+    for id,hit in pairs(ctx.hits) do
+        if now-hit.at>.18 then ctx.hits[id]=nil end
+    end
     for id,untilTime in pairs(ctx.cooldown) do
         if untilTime<=now then ctx.cooldown[id]=nil end
     end
