@@ -31,6 +31,8 @@ end
 -- FRAISE found that the two WeaponSlot joints coincide with the holsters.
 -- A held model is a separate PickableItem. The WUID is not its entity ID.
 local slots={"R","L"}
+local wrists={"RightHand","LeftHand"}
+local grace=0.20
 
 local function handItem(e,hand)
     local id=optional(e.human,"GetItemInHand",hand)
@@ -49,18 +51,18 @@ local function matches(obj,owner,id)
     if optional(item,"GetId")~=id then return false end
     local holder=optional(item,"GetEntityHoldingInHand")
     if holder~=owner and (type(holder)~="table" or holder.id~=owner.id) then return false end
-    local hidden=optional(obj,"IsHidden")
-    return hidden~=true and hidden~=1
+    return true
 end
 
 local function findHeld(owner,root,id,state,now)
     if state.itemId~=id then
-        state.itemId,state.worldId,state.nextLookup=id,nil,nil
+        state.itemId,state.worldId,state.nextLookup,state.pose=id,nil,nil,nil
     end
     -- Cache only the scene ID. Recheck ownership and visibility every tick.
     if state.worldId then
         local obj=System.GetEntity(state.worldId)
         if matches(obj,owner,id) then return obj end
+        if obj then state.pose=nil end -- Explicit mismatch overrides any grace period.
         state.worldId=nil
     end
     if state.nextLookup and now<state.nextLookup then return end
@@ -101,20 +103,37 @@ local function dimensions(obj)
     return cfg.axe-1,cfg.longueur*(cfg.inverse==1 and -1 or 1),0.045,"estimation"
 end
 
-local function heldSegment(e,root,id,state,now)
+-- A render swap may briefly mask a previously identified model. Follow the
+-- measured wrist displacement for display only. Never infer a new item from it.
+local function temporaryPose(e,root,state,now,side,reason)
+    local prev=state.pose
+    if not prev or not state.proxy or now-prev.time>grace then return nil,reason end
+    local hand=vector(optional(e,"GetBonePos",wrists[side]))
+    if not hand or length(sub(hand,root))>2.5 then return nil,reason end
+    local shift=sub(hand,prev.hand)
+    return {a=add(prev.a,shift),b=add(prev.b,shift),identity=prev.identity,
+        radius=prev.radius,passive=true},"main"
+end
+
+local function heldSegment(e,root,id,state,now,side)
     if not id then
-        state.itemId,state.worldId,state.nextLookup=nil,nil,nil
+        state.itemId,state.worldId,state.nextLookup,state.pose=nil,nil,nil,nil
         return nil,"main vide"
     end
     local obj=findHeld(e,root,id,state,now)
-    if not obj then return nil,"objet non localise" end
+    if not obj then return temporaryPose(e,root,state,now,side,"objet non localise") end
+    local hidden=optional(obj,"IsHidden")
+    if hidden==true or hidden==1 then return temporaryPose(e,root,state,now,side,"objet masque") end
     local a=vector(optional(obj,"GetWorldPos"))
-    if not a or length(sub(a,root))>2.5 then return nil,"pose invalide" end
+    if not a or length(sub(a,root))>2.5 then return temporaryPose(e,root,state,now,side,"pose invalide") end
     local axis,extent,radius,mode=dimensions(obj)
     if not axis or math.abs(extent)<0.12 then return nil,"modele incompatible" end
     local dir=vector(optional(obj,"GetDirectionVector",axis))
-    if not dir or length(dir)<0.1 then return nil,"direction indisponible" end
+    if not dir or length(dir)<0.1 then return temporaryPose(e,root,state,now,side,"direction indisponible") end
     local b=add(a,mul(unit(dir),extent))
     local identity=tostring(id).."|"..tostring(obj.id).."|"..mode
-    return {a=a,b=b,radius=radius,identity=identity},"PickableItem "..mode
+    local hand=vector(optional(e,"GetBonePos",wrists[side]))
+    local seg={a=a,b=b,radius=radius,identity=identity,time=now,hand=hand}
+    state.pose=hand and length(sub(hand,a))<0.30 and seg or nil
+    return seg,"PickableItem "..mode
 end

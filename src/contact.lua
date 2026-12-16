@@ -18,36 +18,50 @@ local function corpse(e)
     if yes(optional(e.actor,"IsUnconscious")) then return false end
     local hp=health(e)
     if hp and hp>0 then return false end
-    local profile=profileOf(e.actor)
-    return not profile or profile=="ragdoll"
+    return profileOf(e.actor)=="ragdoll"
 end
 
 -- CheckCollisions intersects the proxy's *actual* geometry. The explicit
 -- query mask also works when passive. A scenery or unrelated overlap vetoes
 -- the contact. No writes to the corpse, even to wake it up.
-local function eligibleOverlap(ctx,e,owner)
+local function eligibleOverlap(ctx,e,owner,p,now)
+    if not next(ctx.bodies) then
+        p.clearAt=nil
+        return false,"suivi"
+    end
     local result=optional(e,"CheckCollisions",ent_all or 287,geom_colltype0+geom_colltype_player)
     if type(result)~="table" or type(result.contacts)~="table" then
-        error("CheckCollisions sans resultat",0)
+        p.clearAt=nil
+        ctx.warn("contact passif","CheckCollisions sans resultat")
+        return false,"test indisponible"
     end
     ctx.probes=ctx.probes+1
     local target
     for _,hit in pairs(result.contacts) do
-        local id=hit.collider and hit.collider.id
-        if not id then return false end
-        if id~=owner then
-            if not ctx.bodies[id] or (target and target~=id) then return false end
-            target=id
+        local collider=type(hit)=="table" and hit.collider
+        local id=type(collider)=="table" and collider.id
+        if not id or (id~=owner and (not ctx.bodies[id] or (target and target~=id))) then
+            p.clearAt=nil
+            return false,"filtre"
         end
+        if id~=owner then target=id end
     end
-    if not target then return false end
+    if not target then
+        p.clearAt=now
+        return false,"pret"
+    end
     local body=System.GetEntity(target)
-    return body and body.id==target and corpse(body) or false
+    if not body or body.id~=target or not corpse(body) then
+        p.clearAt=nil
+        return false,"filtre"
+    end
+    if not p.clearAt or p.clearAt<ctx.bodies[target] then return false,"ecarter" end
+    return true,"contact"
 end
 
 local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
     local p=state.proxy
-    if p and (not seg or p.identity~=seg.identity or now-p.time>0.12) then
+    if p and (not seg or p.identity~=seg.identity) then
         removeProxy(state)
         p=nil
     end
@@ -62,14 +76,20 @@ local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
     local dt=now-p.time
     p.time=now
     if not verifyShape(p,e,now) then return "verification" end
-    if not follow(e,seg,dt) then
-        removeProxy(state)
-        return "recalage"
+    if p.visible~=cfg.visible then
+        for i=0,p.parts-1 do must(e,"DrawSlot",i,cfg.visible) end
+        p.visible=cfg.visible
     end
-    local enable=eligibleOverlap(ctx,e,owner)
-    -- Do not start resolving an object which was already embedded at spawn.
-    if not enable then p.clear=true end
-    enable=enable and p.clear==true
+    if seg.passive or not next(ctx.bodies) then collisionGate(p,e,false) end
+    local enable,label=false,"recalage"
+    if follow(p,e,seg,dt) then
+        if seg.passive then
+            p.clearAt=nil
+            label="suivi temporaire"
+        else
+            enable,label=eligibleOverlap(ctx,e,owner,p,now)
+        end
+    end
     local was=p.enabled
     collisionGate(p,e,enable)
     ctx.ready=ctx.ready+1
@@ -77,7 +97,6 @@ local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
         ctx.count=ctx.count+1
         onContact(ctx,p.parts,now,isPlayer,mode)
     end
-    local label=not p.clear and "ecarter" or enable and "contact" or "pret"
     local shape=p.shape==1 and " spheres" or " cubes"
     return label.." "..p.parts..shape.." | "..mode
 end
@@ -87,19 +106,19 @@ local function holder(ctx,e,hero,now,onContact)
     local isPlayer=e.id==hero.id
     local root=vector(optional(e,"GetWorldPos"))
     if not root then return end
-    local close=false
-    for _,pos in pairs(ctx.bodies) do
-        if length(sub(root,pos))<4.8 then close=true break end
-    end
-    if not close then return end
-    if yes(optional(e,"IsHidden")) or yes(optional(e.human,"IsMounted")) then return end
+    if yes(optional(e.human,"IsMounted")) then return end
     if not isPlayer and (excluded(e) or life(e)~="live") then return end
     if yes(optional(e.actor,"IsDead")) or yes(optional(e.actor,"IsUnconscious")) then return end
-    if not yes(optional(e.human,"IsWeaponDrawn")) then
+    local carrier=ctx.holders[e.id]
+    local drawn=yes(optional(e.human,"IsWeaponDrawn"))
+    -- Short render-state transitions can hide the draw flag during an
+    -- animation. Never create a shape from the grace period alone.
+    if not drawn and (not carrier or now-carrier.lastDraw>grace) then
         if isPlayer then ctx.detail="objet range ou etat indisponible" end
         return
     end
-    local carrier=ctx.holders[e.id] or {{},{}}
+    carrier=carrier or {{},{}}
+    if drawn then carrier.lastDraw=now end
     ctx.holders[e.id]=carrier
     carrier.seen=now
     local modes={}
@@ -109,7 +128,14 @@ local function holder(ctx,e,hero,now,onContact)
     local hands={main,off}
     for i,slot in ipairs(slots) do
         local state=carrier[i]
-        local seg,mode=heldSegment(e,root,hands[i],state,now)
+        local seg,mode=heldSegment(e,root,hands[i],state,now,i)
+        if not drawn and seg then
+            if state.proxy and state.proxy.identity==seg.identity then
+                seg.passive=true
+            else
+                seg,mode=nil,"objet range"
+            end
+        end
         local ok,detail=pcall(track,ctx,state,seg,e.id,now,onContact,isPlayer,mode)
         if not ok then
             local fallback=not state.shape and (detail=="volume physique absent" or detail=="geometrie absente"
@@ -126,12 +152,12 @@ local function holder(ctx,e,hero,now,onContact)
 end
 
 local function contacts(ctx,hero,live,now,onContact,warn)
-    if cfg.contact==0 or not next(ctx.bodies) then
+    if cfg.contact==0 then
         releaseAll(ctx)
-        ctx.detail=cfg.contact==0 and "contacts desactives" or "aucun corps"
+        ctx.detail="contacts desactives"
         return false
     end
-    ctx.warn,ctx.ready,ctx.detail=warn,0,"hors de portee"
+    ctx.warn,ctx.ready,ctx.detail=warn,0,"suivi inactif"
     local function process(e)
         local ok,err=pcall(holder,ctx,e,hero,now,onContact)
         if not ok then

@@ -63,13 +63,13 @@ local function createProxy(state,seg,now)
         properties={bSaved_by_game=false,Physics={bPhysicalize=false}}
     })
     if not e or not e.id or e.class~="GeomEntity" then error("creation GeomEntity impossible",0) end
-    local p={id=e.id,name=name,identity=seg.identity,created=now,time=now,shape=state.shape or 1}
+    local p={id=e.id,name=name,identity=seg.identity,created=now,time=now,visible=cfg.visible,shape=state.shape or 1}
     state.proxy=p
     if optional(e,"GetName")~=name then
         pcall(System.RemoveEntity,e.id)
         error("nom GeomEntity invalide",0)
     end
-    if not (e.CheckCollisions and e.SetVelocityEx and e.GetDirectionVector and e.GetVolume) then
+    if not (e.SetVelocityEx and e.GetDirectionVector and e.GetVolume) then
         error("API de contact absente",0)
     end
     must(e,"SetFlags",ENTITY_FLAG_NO_SAVE,0)
@@ -127,20 +127,29 @@ local function verifyShape(p,e,now)
     return false
 end
 
--- The engine integrates the proxy and resolves its contacts. Steer it by
--- velocity with finite mass and bounded tracking error, never warp a live body.
-local function follow(e,seg,dt)
+-- Normal motion stays velocity driven. If a rapid animation outruns the
+-- proxy, disarm it before realigning the existing temporary GeomEntity.
+local function follow(p,e,seg,dt)
     local pos=vector(optional(e,"GetWorldPos"))
     local axis=vector(optional(e,"GetDirectionVector",1))
     if not pos or not axis or length(axis)<0.1 then error("pose physique absente",0) end
     local delta=sub(mix(seg.a,seg.b,0.5),pos)
     local current,target=unit(axis),unit(sub(seg.b,seg.a))
     local angle=math.acos(clamp(dot(current,target),-1,1))
-    if length(delta)>0.55 or angle>1.7 then return false end
+    local catchup=length(delta)>0.30 or angle>1.05 or dt>0.12
+    if catchup then
+        collisionGate(p,e,false)
+        p.clearAt=nil
+        must(e,"SetVelocityEx",zero,zero)
+        must(e,"SetDirectionVector",target)
+        if request(e,"SetPos",mix(seg.a,seg.b,0.5)) then return false end
+        -- Without SetPos the center still follows at bounded speed.
+        angle=0
+    end
     local gain=math.min(1/math.max(dt,0.01),40*cfg.force)
     local velocity=limit(mul(delta,gain),3.2)
     local spin=mul(unit(cross(current,target)),math.min(9,angle*gain))
     if length(velocity)+length(spin)>0.01 then request(e,"AwakePhysics",1) end
     must(e,"SetVelocityEx",velocity,spin)
-    return true
+    return not catchup
 end

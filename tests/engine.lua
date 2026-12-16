@@ -19,6 +19,11 @@ return function(g)
         function e:SetDirectionVector(d) self.axis=d end
         function e:GetDirectionVector(n) assert(n==1) return self.axis end
         function e:GetWorldPos() return self.pos end
+        function e:SetPos(pos)
+            assert(self.gate==0 and self.class=="GeomEntity")
+            self.pos=pos
+            self.realignments=(self.realignments or 0)+1
+        end
         function e:LoadObject(i,path) self.slots[i]={path=path} return i end
         function e:GetLocalBBox() return {x=-.5,y=-.5,z=0},{x=.5,y=.5,z=1} end
         function e:IsSlotGeometry(i)

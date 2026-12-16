@@ -263,7 +263,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("MELON 0.11.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("PAPAYE 0.12.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -366,8 +366,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="MELON")
-    local label="Fedhoria MELON 0.11.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="PAPAYE")
+    local label="Fedhoria PAPAYE 0.12.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -404,7 +404,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     game:cmd("params")
     assert(table.concat(game.messages," "):match("fed_set.*contact=1.*longueur=0.85"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=0 axe=3 inverse=0"))
+    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=1 longueur=0.85 visible=1 axe=3 inverse=0"))
     set("pnj","0.5")
     set("longueur","9")
     set("unknown","0")
@@ -413,7 +413,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     set("longueur","1,3")
     set("inverse","1")
     game:cmd("power")
-    assert(game:cmd("export"):match("pnj=0 force=1.25 longueur=1.3 visible=0 axe=3 inverse=1"))
+    assert(game:cmd("export"):match("pnj=0 force=1.25 longueur=1.3 visible=1 axe=3 inverse=1"))
     game:cmd("reset")
     assert(game:cmd("export")==original)
 end)
@@ -487,7 +487,7 @@ check("one independent rigid body follows a moving, rotating held entity",functi
         local slot=p.slots[i]
         near(slot.scale,.09)
         near(slot.pos.z,-.045)
-        assert(slot.visible==0)
+        assert(slot.visible==1)
     end
     assert(g:cmd("os"):find("pret 12",1,true))
     e.base.x=.02
@@ -529,7 +529,7 @@ check("another person, world geometry or a revived actor veto the overlap",funct
     end
 end)
 
-check("no leftover physics on holster, toggle, disabled contact, game load or despawn",function()
+check("no leftover physics on holster, toggle, disabled contact, game load or owner death",function()
     for i=1,8 do
         local g,e,b=scene()
         g:wait(.09)
@@ -538,7 +538,7 @@ check("no leftover physics on holster, toggle, disabled contact, game load or de
         elseif i==2 then g:cmd("toggle")
         elseif i==3 then g.FedhoriaKCD.set("contact","0")
         elseif i==4 then g.restart()
-        elseif i==5 then g.entities[b.id]=nil
+        elseif i==5 then e.actor={IsDead=function() return true end}
         elseif i==6 then e.item=nil
         elseif i==7 then g.player=nil
         else g.FedhoriaKCD=nil end
@@ -557,16 +557,20 @@ check("a replacement entity with a recycled ID is never destroyed",function()
     assert(g.removed==0 and g.entities[p.id]==replacement)
 end)
 
-check("equipment switch and visualisation replace the old body cleanly",function()
+check("equipment switch replaces the shape, visibility toggles in place",function()
     local g,e=scene()
     g:wait(.12)
     local p=g.proxy
     e.item="different"
     g:wait(.08)
     assert(p.destroyed and g.spawns==2 and g.removed==1)
-    g.FedhoriaKCD.set("visible","1")
-    g:wait(.11)
-    assert(g.spawns==3 and g.removed==2 and g.proxy.slots[0].visible==1)
+    local same=g.proxy
+    for _,visible in ipairs({0,1}) do
+        g.FedhoriaKCD.set("visible",tostring(visible))
+        g:wait(.04)
+        assert(g.spawns==2 and g.removed==1 and g.proxy==same)
+        for _,slot in pairs(same.slots) do assert(slot.visible==visible) end
+    end
 end)
 
 check("NPC second hand and option to limit to the player",function()
@@ -580,8 +584,8 @@ check("NPC second hand and option to limit to the player",function()
     assert(g.spawns==1 and g.removed==1 and #b.pushes==0)
 end)
 
-check("missing geometry, filter failure or invalid contact API clean up and back off",function()
-    for _,failure in ipairs({"badVolume","badFilter","badQuery"}) do
+check("missing geometry or filter failure cleans up and backs off",function()
+    for _,failure in ipairs({"badVolume","badFilter"}) do
         local g,e,b=scene()
         g[failure]=true
         g:wait(.65)
@@ -618,11 +622,19 @@ check("no extra contact on the lethal transition",function()
     b.dead=false
     b.profile="alive"
     g:wait(.1)
+    local p=assert(g.proxy)
+    g:overlapBody()
     b.dead=true
     g:wait(.19)
-    assert(g.spawns==0 and b.requests==1)
+    assert(g.spawns==1 and b.requests==1 and p.gate==0)
     g:wait(.35)
-    assert(g.spawns==1 and b.requests==1 and #b.pushes==0)
+    assert(g.proxy==p and g.spawns==1 and b.requests==1 and #b.pushes==0)
+    assert(p.gate==0 and g:cmd("os"):find("ecarter"))
+    g.hits={}
+    g:wait(.04)
+    g:overlapBody()
+    g:wait(.04)
+    assert(p.gate==3)
 end)
 
 check("an initial overlap cannot kick a body on equip, reload or reconfiguration",function()
@@ -719,6 +731,145 @@ check("manual dimensions apply only to confirmed entities without bounds",functi
     g:wait(.12)
     near(g.proxy.pos.x,e.base.x-.25)
     assert(g:cmd("os"):match("PickableItem estimation"))
+end)
+
+check("continuous shapes in an empty scene and in live combat, including NPCs",function()
+    for _,owner in ipairs({"player","npc"}) do
+        local g,e,b=scene(owner)
+        g.entities[b.id]=nil
+        g:wait(.45)
+        local p=assert(g.proxy)
+        assert(g.spawns==1 and p.gate==0 and p.slots[0].visible==1)
+        if owner=="player" then assert(g:cmd("os"):find("R=suivi",1,true)) end
+        local live=g:npc(9)
+        setHealth(live,12)
+        g.hits={{collider=live}}
+        for i=1,20 do
+            e.base.x=e.base.x+.001
+            g:wait(.03)
+            assert(p.velocity.x>0 and p.gate==0 and g.proxy==p and not p.destroyed)
+        end
+        assert(g.removed==0 and g:cmd("status"):find("contacts=0 tests=0 formes=1",1,true))
+        assert(#live.pushes==0 and #live.launches==0)
+    end
+end)
+
+check("losing the final ragdoll only disables the response",function()
+    local g,e,b=scene()
+    g:wait(.12)
+    local p=assert(g.proxy)
+    g:overlapBody()
+    g:wait(.05)
+    assert(p.gate==3)
+    g.entities[b.id]=nil
+    g:wait(.18)
+    assert(p.gate==0 and g.spawns==1 and g.removed==0 and g:cmd("os"):find("suivi"))
+    g.entities[b.id]=b
+    g:wait(.2)
+    assert(p.gate==0 and g:cmd("os"):find("ecarter"))
+    g.hits={}
+    g:wait(.04)
+    g:overlapBody()
+    g:wait(.04)
+    assert(p.gate==3 and g.spawns==1)
+end)
+
+check("reversing direction during contact repositions the same passive shape",function()
+    local g,e,b=scene()
+    g:wait(.12)
+    local p=g.proxy
+    g:overlapBody()
+    g:wait(.04)
+    assert(p.gate==3)
+    e.axis=v(0,-1,0)
+    g:wait(.04)
+    near(p.pos.y,-.425)
+    near(p.axis.y,-1)
+    assert(p.realignments==1 and p.gate==0 and g.spawns==1 and g.removed==0)
+    e.base.x=e.base.x+.65
+    g:wait(.06)
+    near(p.pos.x,e.base.x)
+    assert(p.realignments==2 and p.gate==0 and g.spawns==1)
+    assert(#b.launches==0 and #b.pushes==0 and b.wakes==0)
+end)
+
+check("live mixed overlap or missing ragdoll profile closes an open gate",function()
+    for _,cause in ipairs({"living","unknown","conscious","ambiguous"}) do
+        local g,e,b=scene()
+        g:wait(.12)
+        local p=g.proxy
+        g:overlapBody()
+        g:wait(.04)
+        assert(p.gate==3)
+        if cause=="living" then g.hits[2]={collider=g:npc(9)}
+        elseif cause=="unknown" then b.actor.GetPhysicalizationProfile=nil
+        elseif cause=="conscious" then b.dead=false
+        else g.hits[2]={} end
+        g:wait(.04)
+        assert(p.gate==0 and not p.destroyed and g.spawns==1,cause)
+    end
+end)
+
+check("failed collision queries leave the shape visible and passive",function()
+    local g,e,b=scene()
+    g:wait(.12)
+    local p=g.proxy
+    g:overlapBody()
+    g:wait(.04)
+    assert(p.gate==3)
+    g.badQuery=true
+    g:wait(.23)
+    assert(p.gate==0 and not p.destroyed and g:cmd("os"):find("test indisponible"))
+    g.badQuery=false
+    g:wait(.08)
+    assert(p.gate==0)
+    g.hits={}
+    g:wait(.04)
+    g:overlapBody()
+    g:wait(.04)
+    assert(p.gate==3 and g.spawns==1)
+end)
+
+check("short model or draw interruptions bridge passively and expire",function()
+    for _,why in ipairs({"hidden","draw","missing"}) do
+        local g,e,b,obj=scene()
+        function e:GetBonePos(name) if name=="RightHand" then return e.base end end
+        local function mask(toggle)
+            if why=="draw" then e.drawn=not toggle
+            elseif why=="missing" then
+                if toggle then g.entities[obj.id]=nil else g.entities[obj.id]=obj end
+            else obj.hidden=toggle end
+        end
+        g:wait(.12)
+        local p=g.proxy
+        g:overlapBody()
+        g:wait(.04)
+        assert(p.gate==3)
+        mask(true)
+        e.base.x=e.base.x+.05
+        g:wait(.08)
+        assert(p.gate==0 and p.velocity.x>0 and g:cmd("os"):find("suivi temporaire"),why)
+        mask(false)
+        g.hits={}
+        g:wait(.15)
+        assert(not p.destroyed and g.spawns==1 and g:cmd("os"):find("pret"),why)
+        mask(true)
+        g:wait(.28)
+        assert(p.destroyed and g.removed==1,why)
+    end
+end)
+
+check("a confirmed empty hand removes the shape immediately even during a model swap",function()
+    local g,e,_,obj=scene()
+    function e:GetBonePos(name) if name=="RightHand" then return e.base end end
+    g:wait(.12)
+    obj.hidden=true
+    g:wait(.04)
+    assert(g.removed==0)
+    e.item=nil
+    e.drawn=false
+    g:wait(.03)
+    assert(g.removed==1)
 end)
 
 print(total.." tests passed")

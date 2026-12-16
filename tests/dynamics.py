@@ -94,7 +94,8 @@ def simulate(package, sign, mode, period, reach, width):
         player={id=1,GetWorldPos=function() return root end,
             human={IsWeaponDrawn=function() return true end,
                    GetItemInHand=function(self,hand) if hand==0 then return "test" end end}}
-        npc={id=2,class="NPC",actor={IsDead=function() return true end}}
+        npc={id=2,class="NPC",actor={IsDead=function() return true end,
+            GetPhysicalizationProfile=function() return "ragdoll" end}}
         function npc:GetWorldPos() return root end
         held={id=3,class="PickableItem",item={
                 GetId=function() return "test" end,

@@ -88,7 +88,8 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
-            releaseAll(ctx)
+            -- Display changes are applied to existing slots by track().
+            if name~="visible" and cfg[name]~=n then releaseAll(ctx) end
             cfg[name]=n
             log(name.."="..tostring(n))
             return
@@ -186,7 +187,9 @@ local function scan(hero,now)
         -- Corpses already present in a save can receive contact. Never
         -- restart their death transition or count a lethal hit twice.
         if cfg.contact==1 and e and e.id and not active[e.id] and not fresh[e.id] and corpse(e) then
-            bodies[e.id]=vector(optional(e,"GetCenterOfMassPos")) or vector(optional(e,"GetWorldPos"))
+            -- A newly eligible body must first be clear of each existing
+            -- shape. Being clear before a lethal hit does not count.
+            bodies[e.id]=ctx.bodies[e.id] or now
         end
     end
     local function collect(list)
