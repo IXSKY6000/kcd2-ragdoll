@@ -12,6 +12,7 @@ local function releaseAll(ctx)
     for _,carrier in pairs(ctx.holders) do releaseCarrier(carrier) end
     ctx.holders={}
     ctx.flights,ctx.hits,ctx.shots={},{},{}
+    ctx.fire,ctx.ammo,ctx.nextAmmo,ctx.lastRelease=nil,nil,nil,nil
     ctx.ready,ctx.cooldown=0,{}
 end
 
@@ -124,7 +125,8 @@ local function contacts(ctx,hero,live,now,onContact,warn)
     for id,untilTime in pairs(ctx.cooldown) do
         if untilTime<=now then ctx.cooldown[id]=nil end
     end
-    processShots(ctx,now,onContact)
+    local ok,err=pcall(processShots,ctx,hero,now)
+    if not ok then warn("projectiles",err) end
     local function process(e)
         local ok,err=pcall(holder,ctx,e,hero,now,onContact)
         if not ok then
@@ -148,5 +150,5 @@ local function contacts(ctx,hero,live,now,onContact,warn)
             ctx.holders[id]=nil
         end
     end
-    return next(ctx.holders)~=nil or next(ctx.shots)~=nil
+    return next(ctx.holders)~=nil or next(ctx.shots)~=nil or ctx.fire~=nil
 end

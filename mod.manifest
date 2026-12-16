@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>POMME - Kit de test amovible et poussée des projectiles à x5.</description>
+    <description>BANANE - Poussée de test des projectiles à x10, corps à corps à x5.</description>
     <author>IXSKY6000</author>
-    <version>0.21.0</version>
+    <version>0.22.0</version>
   </info>
 </kcd_mod>

@@ -273,12 +273,75 @@ def simulate(package, sign, mode, period, reach, width):
         assert d.body("pelvis").xpos[2]<.20
     assert not np.any(d.xfrc_applied) and not np.any(d.qfrc_applied)
 
+def simulate_shot(package, kind, fresh, fallback):
+    """Drive the packaged OnHit and followLaunch using a free articulated body."""
+    with zipfile.ZipFile(package) as outer:
+        pak = outer.read("Data/fedhoria_kcd.pak")
+    with zipfile.ZipFile(io.BytesIO(pak)) as archive:
+        code = archive.read("Scripts/Mods/fedhoria_kcd.lua").decode()
+    m = model()
+    d = mj.MjData(m)
+    pelvis = m.body("pelvis").id
+    if not fresh:
+        d.qpos[2] = .16
+        d.qpos[3:7] = [np.sqrt(.5), np.sqrt(.5), 0, 0]
+        mj.mj_step(m, d, nstep=800)
+    mj.mj_forward(m, d)
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    g = lua.globals()
+    logs, launches = [], []
+    def launch(v):
+        launches.append([v.x, v.y, v.z])
+        d.qvel[:3] = launches[-1]
+    def vector(v):
+        return lua.table(x=float(v[0]), y=float(v[1]), z=float(v[2]))
+    g.launch, g.report = launch, logs.append
+    g.kind, g.fallback = kind, fallback
+    g.com = vector(d.subtree_com[pelvis])
+    g.origin = vector(d.subtree_com[pelvis] - [0, 10, 0])
+    lua.execute("""
+        time=0
+        Script={SetTimer=function(ms,fn) callback=fn end}
+        player={id=1,GetWorldPos=function() return origin end}
+        body={id=2,class="NPC",actor={IsDead=function() return true end}}
+        function body:GetCenterOfMassPos() return com end
+        function body:GetWorldPos() return com end
+        function body:GetVelocity() return velocity end
+        function body:SetVelocity(v) launch(v) end
+        SinglePlayer={Client={OnHit=function() end}}
+        System={GetCurrTime=function() return time end,
+            GetEntity=function(id) if id==2 then return body end end,
+            LogAlways=function(line) report(line) end}
+    """)
+    lua.execute(code)
+    lua.execute("""
+        local hit={type=kind,shooterId=1,target=body,pos=com}
+        if not fallback then hit.dir={x=0,y=17,z=0} end
+        SinglePlayer.Client:OnHit(hit)
+    """)
+    start = d.subtree_com[pelvis, 1]
+    for step in range(160):
+        g.time = step * .016
+        g.com = vector(d.subtree_com[pelvis])
+        g.velocity = vector(d.qvel[:3])
+        g.callback()
+        mj.mj_step(m, d, nstep=8)
+    shift = d.subtree_com[pelvis, 1] - start
+    assert len(launches) == 1 and np.allclose(launches[0], [0, 12, 0]), (launches, logs)
+    assert any("Tir | Deplacement horizontal" in entry for entry in logs), logs
+    assert 8 < shift < 13, (shift, logs)
+    print(f"projectile {kind} fresh={fresh} fallback={fallback} COM shift={shift:.3f}m")
+
 if __name__=="__main__":
     root=Path(__file__).resolve().parents[1]
     import sys
     sys.path.insert(0,str(root))
     from build import build
     package=build(False,flat=True)
+    for kind in ("arrow", "bolt", "bullet"):
+        for fresh in (False, True):
+            for fallback in (False, True):
+                simulate_shot(package, kind, fresh, fallback)
     for sign in (-1,1):
         for period in (.016,.034):
             for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5"):

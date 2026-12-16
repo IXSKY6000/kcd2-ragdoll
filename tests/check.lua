@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("POMME 0.21.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("BANANE 0.22.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="POMME")
-    local label="Fedhoria POMME 0.21.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="BANANE")
+    local label="Fedhoria BANANE 0.22.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -1819,7 +1819,7 @@ end)
 local function projectile(g,b,kind)
     return {target=b,shooterId=g.player.id,pos=v(3,14,1),dir=v(0,4,-3),ipart=8,type=kind}
 end
-check("player arrows, bolts and balls use the reported point and direction after zero HP without a held sensor",function()
+check("player arrows, bolts and balls have equal speed regardless of incoming velocity, after zero HP",function()
     for _,kind in ipairs({"arrow","bolt","bullet"}) do
         local g=world()
         local b=g:npc(2)
@@ -1827,17 +1827,21 @@ check("player arrows, bolts and balls use the reported point and direction after
         instrument(b,"alive")
         g:wait(.12)
         local h=projectile(g,b,kind)
+        local scale=({arrow=1,bolt=.1,bullet=100})[kind]
+        h.dir=v(0,4*scale,-3*scale)
         local result,target=g.SinglePlayer.Client:OnHit(h)
         assert(result=="chain" and target==b and g.called==1)
         h.dir.y,h.pos.y=0,0
         g:wait(.04)
-        assert(#b.pushes==0)
+        assert(#b.pushes==0 and #b.launches==0)
         b.hp=0
         g:wait(.05)
-        assert(b.profile=="ragdoll" and #b.launches==1 and #b.pushes==1)
-        near(b.launches[1].y,2.25*.8)
-        near(b.launches[1].z,-2.25*.6)
-        assert(b.pushes[1].part==8 and b.pushes[1].pos.y==14 and g:cmd("os"):find("tir "))
+        assert(b.profile=="ragdoll" and #b.launches==0)
+        g:wait(.17)
+        assert(#b.launches==1 and #b.pushes==0)
+        near(b.launches[1].y,12*.8)
+        near(b.launches[1].z,-12*.6)
+        assert(g:cmd("os"):find("Tir x10") and g:cmd("os"):find("direction jeu"))
     end
 end)
 check("a projectile ID works at x10 and duplicate callbacks cannot add a second push",function()
@@ -1851,23 +1855,23 @@ check("a projectile ID works at x10 and duplicate callbacks cannot add a second 
     g:wait(.08)
     g.SinglePlayer.Client:OnHit(h)
     g:wait(.27)
-    assert(#b.launches==1 and #b.pushes==0 and g:cmd("os"):find("tir projectile"))
-    near(b.launches[1].y,4.8)
+    assert(#b.launches==1 and #b.pushes==0 and g:cmd("os"):find("Tir x10 | projectile"))
+    near(b.launches[1].y,9.6)
 end)
 check("generic distant impacts require a known held item and stay directional at low force",function()
-    for _,class in ipairs({bow,cannon,crossbow,"other"}) do
+    for _,class in ipairs({bow,cannon,crossbow,"5c23394a-3300-4570-a8b7-ef1c11519047","other"}) do
         local g,i=inventory()
         local id=i:add(class,1)
         g.player.human={GetItemInHand=function(self,slot) if slot==1 then return id end end}
-        g.FedhoriaKCD.set("force",1)
+        g.FedhoriaKCD.set("projectile",1)
         local b=g:npc(2)
         b.out=true
         local h=projectile(g,b,"normal")
         h.projectileId=handle("0000000000000000")
         g.SinglePlayer.Client:OnHit(h)
-        g:wait(.15)
-        assert(#b.launches==0 and #b.pushes==(class=="other" and 0 or 1))
-        if b.pushes[1] then near(b.pushes[1].dir.z,-.6) end
+        g:wait(.25)
+        assert(#b.pushes==0 and #b.launches==(class=="other" and 0 or 1))
+        if b.launches[1] then near(b.launches[1].z,-1.2*.6) end
     end
 end)
 check("invalid, expired, disabled and carried shots cannot propel a body",function()
@@ -1876,16 +1880,16 @@ check("invalid, expired, disabled and carried shots cannot propel a body",functi
         local b=g:npc(2)
         b.dead=why~="live"
         local h=projectile(g,b,"arrow")
-        if why=="missing" then h.pos=nil
-        elseif why=="zero" then h.dir=z
+        if why=="missing" then h.pos,h.dir=nil,nil
+        elseif why=="zero" then h.dir,h.pos=z,z
         elseif why=="melee" then h.type="melee"
         elseif why=="other" then h.shooterId=4
         elseif why=="disabled" then g.FedhoriaKCD.set("contact",0)
-        elseif why=="off" then g.FedhoriaKCD.set("force",0)
+        elseif why=="off" then g.FedhoriaKCD.set("projectile",0)
         elseif why=="carried" then function b:GetParent() return g.player end end
         g.SinglePlayer.Client:OnHit(h)
         if why=="reloaded" then g.restart() end
-        g:wait(.31)
+        g:wait(.55)
         b.dead=true
         g:wait(.25)
         assert(#b.launches==0 and #b.pushes==0,why)
@@ -1896,6 +1900,7 @@ check("late DeadBody damage events preserve the original callback and deduplicat
     local g=world()
     local b=g:npc(2,"DeadBody")
     b.dead=true
+    function b:GetVelocity() return self.launches[1] or z end
     local damageCalls=0
     g.DeadBody={Server={OnDamage=function(self,h,k)
         assert(self==b and k==3)
@@ -1907,11 +1912,199 @@ check("late DeadBody damage events preserve the original callback and deduplicat
     h.target=nil
     local a,r=g.DeadBody.Server.OnDamage(b,h,3)
     assert(a==nil and r=="original" and damageCalls==1)
-    g:wait(.09)
-    assert(#b.pushes==1 and g:cmd("os"):find("OnDamage"))
+    g:wait(.28)
+    assert(#b.launches==1 and g:cmd("os"):find("OnDamage"))
     h.target=b
     g.SinglePlayer.Client:OnHit(h)
     g:wait(.08)
-    assert(#b.pushes==1 and g.called==1)
+    assert(#b.launches==1 and g.called==1)
+end)
+
+check("two-point fallback is normalized from the captured player position and supports zero, missing and invalid directions",function()
+    for _,range in ipairs({1,3,7}) do
+        local g=world()
+        local b=g:npc(2)
+        b.dead=true
+        local origin=v(12,5,3)
+        function g.player:GetWorldPos() return origin end
+        function g.System.GetEntitiesInSphere() return g.entities end
+        g.System.GetEntitiesInSphereByClass=nil
+        local h=projectile(g,b,"bolt")
+        h.dir=({[3]=z,[7]=v(0/0,0,1)})[range]
+        h.pos=v(12-3*range,5+4*range,3)
+        g.SinglePlayer.Client:OnHit(h)
+        origin.x,h.pos.y=200,500
+        g:wait(.28)
+        assert(#b.launches==1 and g:cmd("os"):find("2 points"))
+        near(b.launches[1].x,-7.2)
+        near(b.launches[1].y,9.6)
+        near(b.launches[1].z,0)
+    end
+end)
+check("direction without point, target centre fallback, and a distinct live game rules table all work",function()
+    for _,direction in ipairs({true,false}) do
+        local g=world()
+        local b=g:npc(2)
+        b.dead=true
+        function b:GetCenterOfMassPos() return v(0,0,8) end
+        g.g_gameRules={Client={OnHit=function(self,h) return nil,"native",h.target end}}
+        g:wait(.12)
+        local h=projectile(g,b,"arrow")
+        h.pos=nil
+        if not direction then h.dir=nil end
+        local a,r,t=g.g_gameRules.Client:OnHit(h)
+        assert(a==nil and r=="native" and t==b)
+        g:wait(.29)
+        assert(#b.launches==1)
+        near(b.launches[1].z,direction and -7.2 or 12)
+    end
+end)
+check("console power changes and cancellation stay independent across melee and shots",function()
+    local g=world()
+    local b=g:npc(2)
+    b.dead=true
+    assert(g:cmd("export"):find("projectile=10"))
+    for _,amount in ipairs({-1,21,"nan"}) do g.FedhoriaKCD.set("projectile",amount) end
+    assert(g:cmd("status"):find("projectile=10"))
+    g.FedhoriaKCD.set("projectile","2,5")
+    assert(g:cmd("export"):find("force=5") and g:cmd("export"):find("projectile=2.5"))
+    g.SinglePlayer.Client:OnHit(projectile(g,b,"arrow"))
+    g:wait(.09)
+    g.FedhoriaKCD.set("force",0)
+    g:wait(.19)
+    near(mag(b.launches[1]),3)
+    g:cmd("reset")
+    local other=g:npc(3)
+    other.dead=true
+    g.SinglePlayer.Client:OnHit(projectile(g,other,"arrow"))
+    g:wait(.05)
+    g.FedhoriaKCD.set("projectile",0)
+    g:wait(.35)
+    assert(#other.launches==0 and g:cmd("status"):find("force=5.00"))
+    local w,e,body=scene(nil,nil,true)
+    w:wait(.12)
+    w:overlapBody()
+    e.base.y=e.base.y+.055
+    w:wait(.03)
+    w.FedhoriaKCD.set("projectile",0)
+    w:wait(.21)
+    near(mag(body.launches[1]),6)
+end)
+local function rangedScene()
+    local g,i=inventory()
+    local weapon=i:add(crossbow,1)
+    local stack=i:add(bolts,20)
+    g.player.human={GetItemInHand=function(self,slot) if slot==1 then return weapon end end}
+    local b=g:npc(2)
+    function b:GetWorldPos() return v(0,10,0) end
+    function g.System.GetViewCameraDir() return front end
+    function g.Physics.RayWorldIntersection(from,delta,max,mask,skip,skip2,data)
+        assert(skip==1 and max==1 and mask==287)
+        data[1]={entity=b,pos=v(0,10,0)}
+        return 1
+    end
+    return g,b,i.rows[stack]
+end
+check("OnShoot retains native results and ray output, requires a real release, and consumes at most one body",function()
+    for _,reason in ipairs({"ok","rejected","other","wall","unrelated"}) do
+        local g,b=rangedScene()
+        b.dead=reason~="unrelated"
+        local other=g:npc(3)
+        local calls=0
+        function g.SinglePlayer:OnShoot(shooter,extra)
+            assert(extra==42)
+            calls=calls+1
+            return reason~="rejected",nil,"native"
+        end
+        if reason=="wall" then g.Physics.RayWorldIntersection=function() return {{dist=1}} end end
+        g:wait(.12)
+        local ok,empty,last=g.SinglePlayer:OnShoot(reason=="other" and other or g.player,42)
+        assert(ok==(reason~="rejected") and empty==nil and last=="native" and calls==1)
+        other.dead=true
+        g:wait(.38)
+        assert(#b.launches==(reason=="ok" and 1 or 0) and #other.launches==0,reason)
+        if reason=="ok" then
+            near(b.launches[1].y,12)
+            assert(g:cmd("os"):find("OnShoot estime"))
+        end
+    end
+end)
+check("a native impact beats the sight-line estimate even when shooter is missing and the position changed",function()
+    local g,b=rangedScene()
+    g.SinglePlayer.OnShoot=function() return true end
+    g:wait(.12)
+    g.SinglePlayer:OnShoot(g.player)
+    local h=projectile(g,b,"normal")
+    h.shooterId=nil
+    b.dead=true
+    g.SinglePlayer.Client:OnHit(h)
+    g:wait(.28)
+    assert(#b.launches==1 and g:cmd("os"):find("direction jeu"))
+    near(b.launches[1].z,-7.2)
+end)
+check("ammo consumption without callbacks needs one aligned fresh fall, never a reload, old body, wall or transfer",function()
+    for _,why in ipairs({"ok","noRay","old","reload","wall","noAmmo","offAxis","transfer"}) do
+        local g,b,stack=rangedScene()
+        b.dead=why=="old"
+        if why=="wall" then g.Physics.RayWorldIntersection=function() return {{dist=1}} end end
+        if why=="noRay" or why=="offAxis" then g.Physics.RayWorldIntersection=nil end
+        if why=="offAxis" then function b:GetWorldPos() return v(9,10,0) end end
+        g:wait(.12)
+        stack.amount=why=="noAmmo" and 20 or (why=="transfer" and 15 or 19)
+        g:wait(.09)
+        b.dead=why~="reload"
+        g:wait(.29)
+        local expected=why=="ok" or why=="noRay"
+        assert(#b.launches==(expected and 1 or 0),why.." "..table.concat(g.messages," "))
+        if expected then
+            near(b.launches[1].y,12)
+            assert(g:cmd("os"):find("munition estimee"))
+        end
+    end
+end)
+check("when physics ignores the first launch, the retry preserves the direction and fixed magnitude",function()
+    local g=world()
+    local b=g:npc(2)
+    b.dead=true
+    local retry
+    function b:SetVelocityEx(vel)
+        assert(not retry)
+        retry=vel
+        self.velocity=vel
+    end
+    g.SinglePlayer.Client:OnHit(projectile(g,b,"bullet"))
+    g:wait(.65)
+    assert(#b.launches==1 and retry)
+    near(mag(retry),12)
+    near(retry.y,9.6)
+    near(retry.z,-7.2)
+end)
+check("a delayed direction replaces a pending sight-line estimate without stacking launches",function()
+    local g,b=rangedScene()
+    g.SinglePlayer.OnShoot=function() return true end
+    b.dead=true
+    g:wait(.12)
+    assert(g:cmd("tir"):find("Aucun tir detecte"))
+    g.SinglePlayer:OnShoot(g.player)
+    g:wait(.16)
+    assert(g:cmd("tir"):find("OnShoot estime") and #b.launches==0)
+    g.SinglePlayer.Client:OnHit(projectile(g,b,"bolt"))
+    g:wait(.18)
+    assert(#b.launches==1 and g:cmd("tir"):find("direction jeu"))
+    near(b.launches[1].z,-7.2)
+end)
+check("a different shooter or a melee hit cancels a stale fallback for the same target",function()
+    for _,other in ipairs({true,false}) do
+        local g,b=rangedScene()
+        g.SinglePlayer.OnShoot=function() return true end
+        g:wait(.12)
+        g.SinglePlayer:OnShoot(g.player)
+        local h=projectile(g,b,other and "arrow" or "melee")
+        if other then h.shooterId=8 end
+        b.dead=true
+        g.SinglePlayer.Client:OnHit(h)
+        g:wait(.55)
+        assert(#b.launches==0)
+    end
 end)
 print(total.." tests passed")

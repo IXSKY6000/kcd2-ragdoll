@@ -35,13 +35,22 @@ function mod.os()
     notice(ctx.detail)
     log(string.format("Objet | %s | formes=%d | tests=%d | contacts=%d | poussees=%d | %s",
         ctx.detail,ctx.ready,ctx.probes,ctx.count,ctx.pushes,ctx.lastPush or "aucune poussee"))
-    if ctx.lastShot then log(ctx.lastShot) end
     if ctx.lastMotion then log(ctx.lastMotion) end
+    if ctx.lastShot then log(ctx.lastShot) end
+end
+
+function mod.tir()
+    local message=ctx.lastShot or "Aucun tir detecte"
+    local hero=player or g_localActor
+    local hand=hero and heldRanged(hero)
+    log(string.format("Projectiles x%g | actif=%d contact=%d | en main=%s | %s",
+        cfg.projectile,cfg.actif,cfg.contact,hand or "inconnu",message))
+    notice(message)
 end
 
 local function onContact(context,c,magnitude,parts,t,isPlayer)
     local who=isPlayer and "joueur" or "PNJ"
-    local sensor=c.shot or c.fist or string.format("boule %d/%d",c.index+1,parts)
+    local sensor=c.fist or string.format("boule %d/%d",c.index+1,parts)
     local info=string.format("Poussee %s | %s | x%g | %.2f Ns",who,sensor,cfg.force,magnitude)
     if c.motion then info=info.." | "..c.motion end
     local v,pos=c.velocity,c.point
@@ -66,11 +75,11 @@ end
 reset()
 
 function mod.status()
-    notice(string.format("%s | force x%g | contacts %d | poussees %d",
-        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,ctx.count,ctx.pushes))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d | %s",
+    notice(string.format("%s | force x%g | tir x%g | contacts %d | poussees %d",
+        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,cfg.projectile,ctx.count,ctx.pushes))
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d projectile=%g | %s",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,ctx.detail))
+        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,cfg.projectile,ctx.detail))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -78,12 +87,12 @@ function mod.toggle()
     mod.status()
 end
 function mod.power()
-    if cfg.force==1 then cfg.force=1.25 elseif cfg.force>1 then cfg.force=0.65 else cfg.force=1 end
+    mod.set("force",cfg.force==1 and 1.25 or (cfg.force>1 and 0.65 or 1))
     mod.status()
 end
 
 function mod.params()
-    log("fed_kit | fed_retire avant de recharger")
+    log("fed_kit | fed_tir | fed_retire avant de recharger")
     log("fed_set <nom> <valeur> | fed_tout | fed_export | fed_reset")
     for _,p in ipairs(parameters) do
         log(string.format("%s=%g [%g..%g] %s",p[1],cfg[p[1]],p[3],p[4],p[5]))
@@ -107,11 +116,19 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
-            if name=="force" and cfg.force~=n then ctx.flights,ctx.hits,ctx.shots={},{},{} end
+            if name=="force" and cfg.force~=n then
+                local old=ctx.flights
+                ctx.flights,ctx.hits={},{}
+                for id,f in pairs(old) do if f.shot then ctx.flights[id]=f end end
+            elseif name=="projectile" and cfg.projectile~=n then
+                ctx.shots,ctx.fire,ctx.ammo,ctx.lastRelease={},nil,nil,nil
+                for id,f in pairs(ctx.flights) do if f.shot then ctx.flights[id]=nil end end
+            end
             -- A gain change must not recreate or re-arm an overlapping sensor.
-            if name~="visible" and name~="force" and name~="tout" and name~="mort" and cfg[name]~=n then releaseAll(ctx) end
+            if name~="visible" and name~="force" and name~="projectile" and name~="tout" and name~="mort" and cfg[name]~=n then releaseAll(ctx) end
             cfg[name]=n
-            if name=="force" then notice("Force x"..tostring(n)) end
+            if name=="force" then notice("Corps a corps x"..tostring(n)) end
+            if name=="projectile" then notice("Projectiles x"..tostring(n)) end
             log(name.."="..tostring(n))
             return
         end
@@ -206,10 +223,11 @@ local function beforeHit(hit,deadId)
     if not hit or not hero or cfg.actif==0 or FedhoriaKCD~=mod then return end
     local id=deadId or (type(hit.target)=="table" and hit.target.id) or hit.targetId
     if not id or (pickup and pickup.id==id) then return end
-    if cfg.contact==1 and cfg.force>0 then
+    if cfg.contact==1 and (cfg.force>2 or cfg.projectile>0) then
         local shooter=validHandle(hit.shooterId) or (type(hit.shooter)=="table" and hit.shooter.id)
         local pos=vector(hit.pos)
-        local shot=recordShot(ctx,hero,hit,shooter,id,pos,nowSeconds(),deadId and "OnDamage" or "OnHit")
+        local ok,shot=pcall(recordShot,ctx,hero,hit,shooter,id,pos,nowSeconds(),deadId and "OnDamage" or "OnHit")
+        if not ok then warn("tir",shot) end
         if not shot and cfg.force>2 and shooter and ctx.holders[shooter] and pos and dot(pos,pos)>0 then
             ctx.hits[id]={at=nowSeconds(),owner=shooter,point=pos,part=hit.ipart}
         end
@@ -253,18 +271,48 @@ local function afterHit(entry,...)
     return ...
 end
 
-local wrappedClient
-local function listenHits()
-    local client = SinglePlayer and SinglePlayer.Client
-    if not client or type(client.OnHit)~="function" or client==wrappedClient then return end
-    local previous=client.OnHit
-    wrappedClient=client
-    client.OnHit=function(self,hit,...)
-        local ok,entry=pcall(beforeHit,hit)
-        if not ok then warn("OnHit entree",entry)
-        elseif entry then return afterHit(entry,previous(self,hit,...)) end
-        return previous(self,hit,...)
+-- Some builds dispatch through a live instance distinct from SinglePlayer.
+-- Handle inherited callbacks once and preserve all results from the game.
+local wrappedRules=setmetatable({},{__mode="k"})
+local function listenRules(rules)
+    if not rules then return end
+    local client=rules.Client
+    if client and type(client.OnHit)=="function" and not wrappedRules[client.OnHit] then
+        local previous=client.OnHit
+        client.OnHit=function(self,hit,...)
+            local ok,entry=pcall(beforeHit,hit)
+            if not ok then warn("OnHit entree",entry)
+            elseif entry then return afterHit(entry,previous(self,hit,...)) end
+            return previous(self,hit,...)
+        end
+        wrappedRules[client.OnHit]=true
     end
+    if type(rules.OnShoot)=="function" and not wrappedRules[rules.OnShoot] then
+        local previous=rules.OnShoot
+        local function release(shooter)
+            local hero=player or g_localActor
+            local id=type(shooter)=="table" and shooter.id or shooter
+            if hero and id==hero.id and FedhoriaKCD==mod then
+                fired(ctx,hero,heldRanged(hero),nowSeconds(),true)
+            end
+        end
+        local function afterShoot(shooter,...)
+            if select(1,...)~=false then
+                local ok,err=pcall(release,shooter)
+                if not ok then warn("OnShoot",err) end
+            end
+            return ...
+        end
+        rules.OnShoot=function(self,shooter,...)
+            return afterShoot(shooter,previous(self,shooter,...))
+        end
+        wrappedRules[rules.OnShoot]=true
+    end
+end
+
+local function listenHits()
+    listenRules(SinglePlayer)
+    if g_gameRules~=SinglePlayer then listenRules(g_gameRules) end
 end
 
 -- DeadBody.Server.OnDamage can receive an impact without a Client.OnHit.
@@ -283,6 +331,7 @@ local function listenBodies()
 end
 
 local function scan(hero,now)
+    listenHits()
     listenBodies()
     listenPickup(beginPickup,warn)
     local fresh={}
@@ -400,7 +449,7 @@ local function tick()
     if not bannerAt then bannerAt=now+0.75 end
     if bannerAt and now>=bannerAt then
         bannerAt=math.huge
-        notice("actif | PNJ "..stats.nearby)
+        notice("actif | PNJ "..stats.nearby.." | tir x"..cfg.projectile)
         if System.GetCVar then
             for _,name in ipairs({"wh_HitReaction_Enabled","wh_cs_HitReactions","g_hitDeathReactions_enable","g_hitDeathReactions_disableRagdoll"}) do
                 local ok,v=pcall(System.GetCVar,name)
@@ -467,7 +516,7 @@ log("Version chargee")
 if System.AddCCommand then
     pcall(System.AddCCommand,"fed_set","FedhoriaKCD.set(%%)","fed_set contact 1")
     for key,help in pairs({kit="Ajouter le kit de tir pour ce test",retire="Retirer le kit de cette partie",
-        tout="Basculer entre les corps et tous les solides",os="Objet suivi et contacts",params="Afficher tous les reglages",export="Exporter dans kcd.log",
+        tir="Dernier tir et puissance des projectiles",tout="Basculer entre les corps et tous les solides",os="Objet suivi et contacts",params="Afficher tous les reglages",export="Exporter dans kcd.log",
         reset="Restaurer les reglages par defaut",status="Etat du controleur",toggle="Activer ou suspendre",power="Changer le multiplicateur de poussee"}) do
         pcall(System.AddCCommand,"fed_"..key,"FedhoriaKCD."..key.."()",help)
     end
