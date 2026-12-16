@@ -35,8 +35,7 @@ local slots={"R","L"}
 local wrists={"RightHand","LeftHand"}
 local grace=0.20
 
-local function handItem(e,hand)
-    local id=optional(e.human,"GetItemInHand",hand)
+local function validHandle(id)
     local kind=type(id)
     if kind~="userdata" and kind~="number" and kind~="string" then return nil end
     if kind=="number" and id<=0 then return nil end
@@ -44,6 +43,10 @@ local function handItem(e,hand)
     local key=tostring(id):lower():gsub("^userdata:%s*",""):gsub("^0x",""):gsub("[%s{}%-]","")
     if key=="" or key:match("^0+$") or key=="(nil)" or key=="nil" or key=="null" then return nil end
     return id
+end
+
+local function handItem(e,hand)
+    return validHandle(optional(e.human,"GetItemInHand",hand))
 end
 
 local function matches(obj,owner,id)

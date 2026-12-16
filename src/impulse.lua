@@ -57,6 +57,32 @@ local function swept(ctx,owner,item,a,delta)
     return id,point,partNumber(h.partid or h.partId)
 end
 
+-- Share the same caps, cooldown, launch and feedback for all sources.
+local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
+    local id=body.id
+    ctx.hits[id]=nil
+    if kind~="objet" and cfg.force==10 then
+        queueProjection(ctx,body,c,now)
+        return "vecteur 3D en attente"
+    end
+    -- Cap the equivalent mass for very light props in fed_tout.
+    local scale=math.min(2.5,mass or 2.5)
+    local magnitude=math.min(35,scale*c.speed*cfg.force)
+    local strong=kind~="objet" and cfg.force>2
+    if strong then magnitude=math.min(magnitude,12) end
+    ctx.cooldown[id]=now+(strong and .40 or .12)
+    if body.AddImpulse or strong then request(body,"AwakePhysics",1) end
+    local launched=strong and launch(ctx,body,c,now)
+    local localPush=request(body,"AddImpulse",c.part,c.point,unit(c.velocity),magnitude)
+    if localPush or launched then
+        ctx.pushes=ctx.pushes+1
+        onContact(ctx,c,localPush and magnitude or 0,parts,now,isPlayer)
+        return "poussee"
+    end
+    ctx.warn("impulsion","AddImpulse indisponible ou refuse")
+    return "impulsion refusee"
+end
+
 local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
     local owner=holder.id
     local dt=now-p.time
@@ -132,31 +158,9 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
             c.fist=p.fist
             c.source=p.fist.." "..c.source
         end
-        if kind and kind~="objet" and cfg.force==10 and body.id==id and not latched[id] then
+        if kind and body.id==id and not latched[id] then
             latched[id]=true
-            ctx.hits[id]=nil
-            queueProjection(ctx,body,c,now)
-            label="vecteur 3D en attente"
-        elseif kind and body.id==id and not latched[id] then
-            -- Cap the equivalent mass for very light props in fed_tout.
-            local scale=math.min(2.5,mass or 2.5)
-            local magnitude=math.min(35,scale*c.speed*cfg.force)
-            latched[id]=true
-            local strong=kind~="objet" and cfg.force>2
-            if strong then magnitude=math.min(magnitude,12) end
-            ctx.cooldown[id]=now+(strong and .40 or .12)
-            ctx.hits[id]=nil
-            if body.AddImpulse or strong then request(body,"AwakePhysics",1) end
-            local launched=strong and launch(ctx,body,c,now)
-            local localPush=request(body,"AddImpulse",c.part,c.point,unit(c.velocity),magnitude)
-            if localPush or launched then
-                ctx.pushes=ctx.pushes+1
-                label="poussee"
-                onContact(ctx,c,localPush and magnitude or 0,p.parts,now,isPlayer)
-            else
-                label="impulsion refusee"
-                ctx.warn("impulsion","AddImpulse indisponible ou refuse")
-            end
+            label=applyPush(ctx,body,c,kind,mass,p.parts,now,onContact,isPlayer)
         end
     end
     p.latched,p.touched=latched,touched

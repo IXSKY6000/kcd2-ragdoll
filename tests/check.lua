@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("GOYAVE 0.20.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("POMME 0.21.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="GOYAVE")
-    local label="Fedhoria GOYAVE 0.20.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="POMME")
+    local label="Fedhoria POMME 0.21.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -1695,5 +1695,223 @@ check("a confirmed linked body can be handed off without a callback and respects
     s.held,b.profile=false,"ragdoll"
     g:wait(.65)
     assert(#s.profiles==1 and other.requests==0 and s.updates[2]==false)
+end)
+
+-- Sparse inventory, one WUID per instance or merged stack, as returned by
+-- Inventory.GetInventoryTable and ItemManager.GetItem on KCD II.
+local bow,arrows="0fffb172-2183-4545-bbdb-01e04a3ff32f","ad6f0f01-aec4-44d1-982c-1210eb01b74a"
+local cannon,balls="ea78735d-b371-46d4-a039-bef0ebbb088e","f10ded12-a41c-40bf-a8ae-883d4e845059"
+local crossbow,bolts="7673efc2-0566-4dde-9e18-f96c7790ce2e","8460003f-637f-4713-92c9-4954037c4b9c"
+local kitCounts={[bow]=1,[arrows]=20,[cannon]=1,[balls]=10,[crossbow]=1,[bolts]=20}
+local function inventory()
+    local g=world()
+    local inv={serial=0,rows={},created=0,removed=0}
+    g.player.inventory=inv
+    g.ItemManager={GetItem=function(id) return inv.rows[id] end}
+    function inv:GetInventoryTable()
+        local result={}
+        for id,row in pairs(self.rows) do result[row.index*3]=id end
+        return result
+    end
+    function inv:GetCountOfClass(class)
+        local n=0
+        for _,row in pairs(self.rows) do if class==row.class then n=n+row.amount end end
+        return n
+    end
+    function inv:add(class,n)
+        self.serial=self.serial+1
+        local id=handle(string.format("02%014x",self.serial))
+        self.rows[id]={class=class,amount=n,index=self.serial,id=id}
+        return id
+    end
+    function inv:CreateItem(class,health,n)
+        assert(n==kitCounts[class] and health>0 and health<=1)
+        if self.fail==class then return false end
+        self.created=self.created+n
+        if self.merge and n>1 then
+            for _,row in pairs(self.rows) do
+                if row.class==class then row.amount=row.amount+n return true end
+            end
+        end
+        self:add(class,n)
+        return true
+    end
+    function inv:DeleteItem(id,n)
+        local item=assert(self.rows[id])
+        assert(n>0 and n<=item.amount)
+        if item.class==self.blocked then return end
+        item.amount=item.amount-n
+        self.removed=self.removed+n
+        if item.amount==0 then self.rows[id]=nil end
+    end
+    return g,inv
+end
+
+check("kit is opt-in, exact and repeat-safe, even with identical personal equipment",function()
+    local g,i=inventory()
+    local old={}
+    for class,n in pairs(kitCounts) do old[i:add(class,n)]=n end
+    old[i:add("other",43)]=43
+    g:wait(.6)
+    assert(i.created==0 and g:cmd("retire"):find("Aucun kit"))
+    assert(g:cmd("kit"):find("Kit ajoute") and g:cmd("kit"):find("deja"))
+    for class,n in pairs(kitCounts) do assert(i:GetCountOfClass(class)==2*n) end
+    assert(i.created==53)
+    g:cmd("reset")
+    g:cmd("toggle")
+    assert(g:cmd("retire"):find("53 unites") and g:cmd("retire"):find("Aucun kit"))
+    for id,n in pairs(old) do assert(i.rows[id].amount==n) end
+    assert(i.removed==53)
+end)
+check("merged ammo retains the original floor and a later refill after observed spending",function()
+    local g,i=inventory()
+    i.merge=true
+    local a,b,c=i:add(arrows,7),i:add(balls,21),i:add(bolts,11)
+    g:cmd("kit")
+    i.rows[a].amount,i.rows[b].amount,i.rows[c].amount=18,21,30
+    g:wait(.35)
+    i.rows[a].amount,i.rows[b].amount=22,26
+    g:cmd("retire")
+    assert(i.rows[a].amount==11 and i.rows[b].amount==26 and i.rows[c].amount==11)
+    assert(i.removed==33)
+end)
+check("missing, transferred and replaced WUIDs are never deleted by class",function()
+    local g,i=inventory()
+    g:cmd("kit")
+    for id,item in pairs(i.rows) do
+        if item.class==arrows or item.class==bow then i.rows[id]=nil end
+        if item.class==crossbow then item.class="other" end
+    end
+    local a,b=i:add(arrows,20),i:add(bow,1)
+    g:cmd("retire")
+    assert(i.rows[a].amount==20 and i.rows[b].amount==1 and i:GetCountOfClass("other")==1)
+end)
+check("incomplete creation rolls back only new quantities and removal can retry an equipped item",function()
+    local g,i=inventory()
+    i.merge,i.fail=true,balls
+    local a=i:add(arrows,30)
+    assert(g:cmd("kit"):find("incomplet") and i.created==22 and i.removed==22 and i.rows[a].amount==30)
+    i.fail,i.blocked=nil,cannon
+    g:cmd("kit")
+    assert(g:cmd("retire"):find("partiel") and i:GetCountOfClass(cannon)==1)
+    i.blocked=nil
+    assert(g:cmd("retire"):find("1 unites") and i.rows[a].amount==30)
+end)
+check("unverified inventories, missing APIs and unrelated saves fail closed",function()
+    local g,i=inventory()
+    i:add(bow,1)
+    local list=i.GetInventoryTable
+    i.GetInventoryTable=function() return {} end
+    assert(g:cmd("kit"):find("annule") and i.created==0)
+    i.GetInventoryTable=list
+    local del=i.DeleteItem
+    i.DeleteItem=nil
+    assert(g:cmd("kit"):find("indisponible") and i.created==0)
+    i.DeleteItem=del
+    g:cmd("kit")
+    i.GetInventoryTable=function() return {} end
+    assert(g:cmd("retire"):find("annule") and i.removed==0)
+    i.GetInventoryTable=list
+    g.restart()
+    assert(g:cmd("retire"):find("Aucun kit") and i.removed==0)
+end)
+
+local function projectile(g,b,kind)
+    return {target=b,shooterId=g.player.id,pos=v(3,14,1),dir=v(0,4,-3),ipart=8,type=kind}
+end
+check("player arrows, bolts and balls use the reported point and direction after zero HP without a held sensor",function()
+    for _,kind in ipairs({"arrow","bolt","bullet"}) do
+        local g=world()
+        local b=g:npc(2)
+        setHealth(b,30)
+        instrument(b,"alive")
+        g:wait(.12)
+        local h=projectile(g,b,kind)
+        local result,target=g.SinglePlayer.Client:OnHit(h)
+        assert(result=="chain" and target==b and g.called==1)
+        h.dir.y,h.pos.y=0,0
+        g:wait(.04)
+        assert(#b.pushes==0)
+        b.hp=0
+        g:wait(.05)
+        assert(b.profile=="ragdoll" and #b.launches==1 and #b.pushes==1)
+        near(b.launches[1].y,2.25*.8)
+        near(b.launches[1].z,-2.25*.6)
+        assert(b.pushes[1].part==8 and b.pushes[1].pos.y==14 and g:cmd("os"):find("tir "))
+    end
+end)
+check("a projectile ID works at x10 and duplicate callbacks cannot add a second push",function()
+    local g=world()
+    local b=g:npc(2)
+    b.dead=true
+    g.FedhoriaKCD.set("force",10)
+    local h=projectile(g,b,"normal")
+    h.projectileId=handle("0100000000000333")
+    g.SinglePlayer.Client:OnHit(h)
+    g:wait(.08)
+    g.SinglePlayer.Client:OnHit(h)
+    g:wait(.27)
+    assert(#b.launches==1 and #b.pushes==0 and g:cmd("os"):find("tir projectile"))
+    near(b.launches[1].y,4.8)
+end)
+check("generic distant impacts require a known held item and stay directional at low force",function()
+    for _,class in ipairs({bow,cannon,crossbow,"other"}) do
+        local g,i=inventory()
+        local id=i:add(class,1)
+        g.player.human={GetItemInHand=function(self,slot) if slot==1 then return id end end}
+        g.FedhoriaKCD.set("force",1)
+        local b=g:npc(2)
+        b.out=true
+        local h=projectile(g,b,"normal")
+        h.projectileId=handle("0000000000000000")
+        g.SinglePlayer.Client:OnHit(h)
+        g:wait(.15)
+        assert(#b.launches==0 and #b.pushes==(class=="other" and 0 or 1))
+        if b.pushes[1] then near(b.pushes[1].dir.z,-.6) end
+    end
+end)
+check("invalid, expired, disabled and carried shots cannot propel a body",function()
+    for _,why in ipairs({"live","missing","zero","melee","other","disabled","off","carried","reloaded"}) do
+        local g=world()
+        local b=g:npc(2)
+        b.dead=why~="live"
+        local h=projectile(g,b,"arrow")
+        if why=="missing" then h.pos=nil
+        elseif why=="zero" then h.dir=z
+        elseif why=="melee" then h.type="melee"
+        elseif why=="other" then h.shooterId=4
+        elseif why=="disabled" then g.FedhoriaKCD.set("contact",0)
+        elseif why=="off" then g.FedhoriaKCD.set("force",0)
+        elseif why=="carried" then function b:GetParent() return g.player end end
+        g.SinglePlayer.Client:OnHit(h)
+        if why=="reloaded" then g.restart() end
+        g:wait(.31)
+        b.dead=true
+        g:wait(.25)
+        assert(#b.launches==0 and #b.pushes==0,why)
+    end
+end)
+
+check("late DeadBody damage events preserve the original callback and deduplicate Client.OnHit",function()
+    local g=world()
+    local b=g:npc(2,"DeadBody")
+    b.dead=true
+    local damageCalls=0
+    g.DeadBody={Server={OnDamage=function(self,h,k)
+        assert(self==b and k==3)
+        damageCalls=damageCalls+1
+        return nil,"original"
+    end}}
+    g:wait(.12)
+    local h=projectile(g,b,"bolt")
+    h.target=nil
+    local a,r=g.DeadBody.Server.OnDamage(b,h,3)
+    assert(a==nil and r=="original" and damageCalls==1)
+    g:wait(.09)
+    assert(#b.pushes==1 and g:cmd("os"):find("OnDamage"))
+    h.target=b
+    g.SinglePlayer.Client:OnHit(h)
+    g:wait(.08)
+    assert(#b.pushes==1 and g.called==1)
 end)
 print(total.." tests passed")

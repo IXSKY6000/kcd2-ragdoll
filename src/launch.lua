@@ -60,7 +60,7 @@ end
 local function queueProjection(ctx,body,c,now)
     local start=ctx.falls[body.id] or now
     ctx.flights[body.id]={at=now,due=start+.15,v=launchVelocity(c),
-        class=body.class,force=10,index=c.index,source=c.source,stage=3}
+        class=body.class,force=10,index=c.index,shot=c.shot,source=c.source,stage=3}
     ctx.cooldown[body.id]=now+.55
 end
 
@@ -82,8 +82,9 @@ local function followLaunch(ctx,id,s,now)
         s.origin=s.origin or vector(optional(body,s.field))
         request(body,"AwakePhysics",1)
         local method=project(body,s.v)
-        ctx.lastPush=string.format("Vecteur 3D | boule %d | %s | %s | (%.2f,%.2f,%.2f)",
-            s.index+1,s.source,method,s.v.x,s.v.y,s.v.z)
+        local label=s.shot or ("boule "..(s.index+1))
+        ctx.lastPush=string.format("Vecteur 3D | %s | %s | %s | (%.2f,%.2f,%.2f)",
+            label,s.source,method,s.v.x,s.v.y,s.v.z)
         ctx.report(ctx.lastPush,true)
         if method=="indisponible" then return false end
         ctx.pushes=ctx.pushes+1

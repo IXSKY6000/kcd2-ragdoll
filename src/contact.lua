@@ -1,5 +1,5 @@
 local function newContacts(report)
-    return {holders={},cooldown={},flights={},falls={},near={},rigs={},hits={},report=report,
+    return {holders={},cooldown={},flights={},falls={},near={},rigs={},hits={},shots={},report=report,
         count=0,probes=0,ready=0,pushes=0,detail="en attente",nextNotice=0}
 end
 
@@ -11,7 +11,7 @@ local function releaseAll(ctx)
     if not ctx then return end
     for _,carrier in pairs(ctx.holders) do releaseCarrier(carrier) end
     ctx.holders={}
-    ctx.flights,ctx.hits={},{}
+    ctx.flights,ctx.hits,ctx.shots={},{},{}
     ctx.ready,ctx.cooldown=0,{}
 end
 
@@ -124,6 +124,7 @@ local function contacts(ctx,hero,live,now,onContact,warn)
     for id,untilTime in pairs(ctx.cooldown) do
         if untilTime<=now then ctx.cooldown[id]=nil end
     end
+    processShots(ctx,now,onContact)
     local function process(e)
         local ok,err=pcall(holder,ctx,e,hero,now,onContact)
         if not ok then
@@ -147,5 +148,5 @@ local function contacts(ctx,hero,live,now,onContact,warn)
             ctx.holders[id]=nil
         end
     end
-    return next(ctx.holders)~=nil
+    return next(ctx.holders)~=nil or next(ctx.shots)~=nil
 end

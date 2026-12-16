@@ -1,8 +1,20 @@
-# Fedhoria KCD · GOYAVE 0.20.0 pour Kingdom Come: Deliverance II sur PC
+# Fedhoria KCD · POMME 0.21.0 pour Kingdom Come: Deliverance II sur PC
 
-**[Télécharger GOYAVE Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/goyave-0.20.0/downloads/0.20.0/standard/fedhoria_kcd.zip)**
+**[Télécharger POMME Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/pomme-0.21.0/downloads/0.21.0/standard/fedhoria_kcd.zip)**
 
-**La force est réglée sur ×5 dès le démarrage.** Les messages de diagnostic et les boules restent visibles. Tape `fed_set force 10` pour retrouver la projection maximale de RAISIN et `fed_set force 5` pour revenir au réglage de GOYAVE.
+### Tester les tirs
+
+1. Vérifie le message **Fedhoria POMME 0.21.0 Standard** et garde une sauvegarde d’avant le test. La commande `fed_kit` ajoute **1 arc et 20 flèches, 1 canon à main et 10 balles, 1 arbalète et 20 carreaux**. Aucun équipement ne change automatiquement. Répéter la commande pendant le test ne donne aucun doublon.
+2. Sur un corps éligible, cherche `Poussee joueur | tir` à ×5 ou `Vecteur 3D | tir` à ×10. La commande `fed_os` indique dans la console le dernier tir reconnu et la dernière poussée. Une demande de poussée peut être ignorée par le moteur.
+3. **Avant de recharger une sauvegarde ou de quitter**, déséquipe le matériel et tape `fed_retire`. Le mod suit les identifiants des objets dans l’inventaire du joueur pendant la partie en cours. Un chargement efface le suivi pour éviter tout retrait dans une autre sauvegarde. Les objets déplacés hors de l’inventaire ou dont l’identifiant change peuvent rester en jeu.
+
+Le kit demande les munitions à 97 % d’état pour favoriser des piles séparées. Si le jeu les fusionne, le retrait préserve le stock initial et tient compte des consommations observées. Évite de transférer ou de réapprovisionner les piles pendant le test. Le jeu ne distingue plus les unités individuelles d’une même pile. Si le retrait échoue sur un objet équipé, déséquipe-le puis retape `fed_retire`.
+
+Pour un tir du joueur, le mod lit le point et la direction de l’impact dans `OnHit` ou `DeadBody.Server.OnDamage`. Il reconnaît un type ou un identifiant de projectile. Pour un impact générique à plus de 2,5 m, il vérifie aussi si le joueur tient l’un des trois modèles du kit. Le mod attend jusqu’à 0,2 s que la cible soit morte, à zéro PV, inconsciente ou en ragdoll. La direction vient du jeu et la puissance dépend de `fed_set force`. Sans données d’impact exploitables, le mod n’ajoute aucune poussée de tir. Ce comportement reste à confirmer dans KCD II.
+
+### Réglages conservés
+
+**La force est réglée sur ×5 dès le démarrage.** Les messages de diagnostic et les boules restent visibles. Tape `fed_set force 10` pour retrouver la projection maximale de RAISIN et `fed_set force 5` pour revenir au réglage de POMME.
 
 **À mains nues**, lève les poings. Chaque main porte une boule passive de 6,5 cm de rayon, centrée sur les articulations des doigts ou sur la main si la position des doigts est indisponible. Le mod reconnaît la garde grâce à la hauteur des mains par rapport aux hanches ou à l’état de combat. Il garde brièvement le suivi pendant un geste descendant. La direction de chaque poussée vient du déplacement 3D de la boule en contact.
 
@@ -12,7 +24,7 @@
 
 ### Vérifier la chute
 
-1. Vérifie le message **Fedhoria GOYAVE 0.20.0 Standard**. Pour isoler la chute, tape `fed_set force 0` avant un nouvel essai. Les sphères restent visibles.
+1. Vérifie le message **Fedhoria POMME 0.21.0 Standard**. Pour isoler la chute, tape `fed_set force 0` avant un nouvel essai. Les sphères restent visibles.
 2. Surveille le message de chute. `0 PV` signale le passage à zéro. `IsDead` indique que le jeu a déclaré le PNJ mort. Le message `ragdoll confirme` signifie que le jeu a renvoyé ce profil après la demande. `ragdoll natif` indique que le profil était déjà actif. Avec `ragdoll demande`, vérifie le second message `profil ...` environ 0,2 seconde après la chute.
 3. Rétablis la projection avec `fed_set force 5`. Une rotation peut aussi venir de la physique du jeu ou de l'impulsion d'une sphère. Le profil seul ne prouve pas qu'aucune image d'animation n'est passée avant la détection.
 
@@ -61,7 +73,7 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 
 ## Vérifier une poussée
 
-1. Vérifie le message **Fedhoria GOYAVE 0.20.0 Standard** et tape `fed_status` pour voir la force active.
+1. Vérifie le message **Fedhoria POMME 0.21.0 Standard** et tape `fed_status` pour voir la force active.
 2. À mains nues, tape `fed_os` en garde. La console indique `poing droit` et `poing gauche`. Un contact peut afficher `Poussee joueur | poing droit | x5`. Les messages indiquent les demandes envoyées au moteur.
 3. À ×10, `Vecteur 3D` donne les composantes X, Y et Z de la vitesse demandée, en m/s. Le mod mémorise le vecteur au contact pour appliquer la projection après 150 ms. La vitesse demandée est de 6 m/s en suivant la direction de la boule.
 4. Le message `Deplacement horizontal` indique la distance mesurée sur le plan horizontal et `dz` la variation de hauteur.
@@ -73,7 +85,7 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 - `CheckCollisions` fournit les identifiants des deux parties et le centre du contact. Le mod vérifie que le point correspond à la sphère. Si seul son numéro est disponible, il utilise son centre. Pour les mouvements rapides ou les données incomplètes, un rayon sur le trajet du centre peut repérer une intersection entre deux mesures. Un contact sans position exploitable ne produit aucune poussée.
 - Au-dessus de 2, le mod vérifie aussi les coups du porteur signalés par le jeu près du trajet d’une sphère. En dernier recours, il compare ce trajet à des zones approximatives autour des articulations. Ces zones peuvent déclencher une poussée légèrement avant le contact visuel.
 - Entre 0 et 2, la poussée locale est plafonnée à 35 N·s. Entre 2 et 10 exclus, la projection progressive et la poussée locale plafonnée à 12 N·s suivent le même vecteur 3D. Les objets mobiles du mode TOUT conservent uniquement la poussée locale de LITCHI.
-- À 10, seule la projection du corps entier est demandée sur les ragdolls. Le mod utilise la trajectoire de la sphère, même lorsque le jeu indique une autre direction pour le coup. Les collisions avec le sol ou le décor peuvent ensuite modifier le mouvement.
+- À 10, seule la projection du corps entier est demandée sur les ragdolls. Au corps à corps, le mod utilise la trajectoire de la sphère, même lorsque le jeu indique une autre direction pour le coup. Les collisions avec le sol ou le décor peuvent ensuite modifier le mouvement.
 
 ### Chute, portage et autres réglages
 
@@ -108,7 +120,7 @@ python3 tests/run.py lua5.1
 python3 tests/dynamics.py
 ```
 
-Les ZIP pour « Extraire tout » se trouvent dans `dist/0.20.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 81 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
+Les ZIP pour « Extraire tout » se trouvent dans `dist/0.21.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 91 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
 
 Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8, le test facultatif `tests/dynamics.py` exécute 96 simulations sur mannequin articulé et caisse mobile. Les capteurs ont des masques physiques nuls. Le simulateur applique les impulsions locales et les vitesses d’ensemble demandées par le Lua du ZIP Standard. Il mesure le déplacement horizontal du centre de masse du mannequin, au sol ou en début de chute. Les essais couvrent les deux côtés, deux tailles, plusieurs vitesses, deux fréquences, le multiplicateur, les passages sans contact et le mode TOUT. Ils ne valident pas les fonctions de KCD II en jeu.
 
@@ -119,6 +131,8 @@ Le projet s’inspire de *Fedhoria* pour Garry’s Mod, version de 2021 fournie 
 - [Documentation de modding de Warhorse](https://warhorse.youtrack.cloud/articles/KM)
 - [Références Lua de KCD II et scripts d’exemple](https://github.com/muyuanjin/kcd2-mod-docs)
 - [Référence CryEngine pour les appels de physique](https://github.com/ValtoGameEngines/CryEngine)
+- [Identifiants des objets de KCD II](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/Libs/Tables/item/item.xml)
+- [Retrait par identifiant d’instance et quantité](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/script_bind_2025_01_14/C_ScriptBindInventory__DeleteItem@IFunctionHandler__@framework__T_WUIDScriptType@int.html)
 - [Points d’attache de KCD II](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/Libs/Tables/item/attachment_slot.xml)
 - [Documentation des intersections physiques en Lua](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/script_bind_2025_01_14/CScriptBindEntity__CheckCollisions@IFunctionHandler__.html)
 - [Action de ramassage des PNJ](https://github.com/muyuanjin/kcd2-mod-docs/blob/9cb067543245ec5cf4e27b3d21e32485a35db518/Scripts/Scripts/Entities/AI/Shared/BasicAIActions.lua)
