@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>BANANE - Poussée de test des projectiles à x10, corps à corps à x5.</description>
+    <description>PASTEQUE - Poussée globale des projectiles à x2 et premier portage.</description>
     <author>IXSKY6000</author>
-    <version>0.22.0</version>
+    <version>0.23.0</version>
   </info>
 </kcd_mod>

@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 # Give each release its own permanent, easy-to-read in-game identifier.
-RELEASE_WORDS = {"0.4.0": "TOMATE", "0.5.0": "POIVRON", "0.6.0": "KIWI", "0.6.1": "MANGUE", "0.6.2": "ANANAS", "0.7.0": "CERISE", "0.8.0": "CITRON", "0.9.0": "POIRE", "0.10.0": "PRUNE", "0.11.0": "MELON", "0.12.0": "PAPAYE", "0.13.0": "FIGUE", "0.14.0": "ABRICOT", "0.15.0": "COCO", "0.16.0": "LITCHI", "0.17.0": "PECHE", "0.18.0": "CASSIS", "0.19.0": "RAISIN", "0.20.0": "GOYAVE", "0.21.0": "POMME", "0.22.0": "BANANE"}
+RELEASE_WORDS = {"0.4.0": "TOMATE", "0.5.0": "POIVRON", "0.6.0": "KIWI", "0.6.1": "MANGUE", "0.6.2": "ANANAS", "0.7.0": "CERISE", "0.8.0": "CITRON", "0.9.0": "POIRE", "0.10.0": "PRUNE", "0.11.0": "MELON", "0.12.0": "PAPAYE", "0.13.0": "FIGUE", "0.14.0": "ABRICOT", "0.15.0": "COCO", "0.16.0": "LITCHI", "0.17.0": "PECHE", "0.18.0": "CASSIS", "0.19.0": "RAISIN", "0.20.0": "GOYAVE", "0.21.0": "POMME", "0.22.0": "BANANE", "0.23.0": "PASTEQUE"}
 
 
 def archive(files):

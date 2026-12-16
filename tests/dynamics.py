@@ -273,7 +273,7 @@ def simulate(package, sign, mode, period, reach, width):
         assert d.body("pelvis").xpos[2]<.20
     assert not np.any(d.xfrc_applied) and not np.any(d.qfrc_applied)
 
-def simulate_shot(package, kind, fresh, fallback):
+def simulate_shot(package, kind, fresh, fallback, power):
     """Drive the packaged OnHit and followLaunch using a free articulated body."""
     with zipfile.ZipFile(package) as outer:
         pak = outer.read("Data/fedhoria_kcd.pak")
@@ -295,6 +295,10 @@ def simulate_shot(package, kind, fresh, fallback):
         d.qvel[:3] = launches[-1]
     def vector(v):
         return lua.table(x=float(v[0]), y=float(v[1]), z=float(v[2]))
+    names = {"Hips":"pelvis", "Spine2":"chest", "LeftUpLeg":"Lhip", "RightUpLeg":"Rhip",
+             "LeftLeg":"Lknee", "RightLeg":"Rknee", "LeftArm":"Lshoulder", "RightArm":"Rshoulder"}
+    g.joints = lua.table_from(list(names))
+    g.jointPosition = lambda name: vector(d.body(names[name]).xpos)
     g.launch, g.report = launch, logs.append
     g.kind, g.fallback = kind, fallback
     g.com = vector(d.subtree_com[pelvis])
@@ -307,30 +311,47 @@ def simulate_shot(package, kind, fresh, fallback):
         function body:GetCenterOfMassPos() return com end
         function body:GetWorldPos() return com end
         function body:GetVelocity() return velocity end
-        function body:SetVelocity(v) launch(v) end
+        function body:GetBoneNameFromTable(i) return joints[i+1] end
+        function body:GetBonePos(name) return jointPosition(name) end
+        function body:SetVelocityEx(v,w)
+            assert(w.x==0 and w.y==0 and w.z==0)
+            launch(v)
+        end
         SinglePlayer={Client={OnHit=function() end}}
         System={GetCurrTime=function() return time end,
             GetEntity=function(id) if id==2 then return body end end,
             LogAlways=function(line) report(line) end}
     """)
     lua.execute(code)
+    if power != 2:
+        g.FedhoriaKCD.set("projectile", power)
     lua.execute("""
         local hit={type=kind,shooterId=1,target=body,pos=com}
         if not fallback then hit.dir={x=0,y=17,z=0} end
         SinglePlayer.Client:OnHit(hit)
     """)
     start = d.subtree_com[pelvis, 1]
+    movement = None
     for step in range(160):
         g.time = step * .016
         g.com = vector(d.subtree_com[pelvis])
         g.velocity = vector(d.qvel[:3])
         g.callback()
+        sample = launches and movement is None
+        if sample:
+            before = [d.body(name).xpos[1] for name in names.values()]
         mj.mj_step(m, d, nstep=8)
+        if sample:
+            movement = np.array([d.body(name).xpos[1] for name in names.values()]) - before
     shift = d.subtree_com[pelvis, 1] - start
-    assert len(launches) == 1 and np.allclose(launches[0], [0, 12, 0]), (launches, logs)
+    assert len(launches) == 1 and np.allclose(launches[0], [0, 1.2*power, 0]), (launches, logs)
     assert any("Tir | Deplacement horizontal" in entry for entry in logs), logs
-    assert 8 < shift < 13, (shift, logs)
-    print(f"projectile {kind} fresh={fresh} fallback={fallback} COM shift={shift:.3f}m")
+    assert np.min(movement) > 0, (movement, logs)
+    if power == 2:
+        assert .05 < shift < 2.5, (shift, logs)
+    else:
+        assert 8 < shift < 13, (shift, logs)
+    print(f"projectile {kind} x{power} fresh={fresh} fallback={fallback} COM shift={shift:.3f}m")
 
 if __name__=="__main__":
     root=Path(__file__).resolve().parents[1]
@@ -341,7 +362,8 @@ if __name__=="__main__":
     for kind in ("arrow", "bolt", "bullet"):
         for fresh in (False, True):
             for fallback in (False, True):
-                simulate_shot(package, kind, fresh, fallback)
+                for power in (2, 10):
+                    simulate_shot(package, kind, fresh, fallback, power)
     for sign in (-1,1):
         for period in (.016,.034):
             for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5"):

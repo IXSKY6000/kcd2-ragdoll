@@ -10,7 +10,7 @@ local parameters={
     {"inverse",0,0,1,"Inverser le sens de l'axe estime",true},
     {"mort",2,0,2,"0 jeu, 1 interruption COCO, 2 ragdoll direct",true},
     {"tout",0,0,1,"Etendre le test aux objets mobiles (fed_tout)",true},
-    {"projectile",10,0,20,"Tirs du joueur uniquement | 0 arret, 10 test, 20 maximum"}
+    {"projectile",2,0,20,"Tirs du joueur | 0 arret, 2 par defaut, 10 test, 20 maximum"}
 }
 local cfg={}
 local function defaults()

@@ -49,6 +49,76 @@ local function launch(ctx,body,c,now)
     return true
 end
 
+-- Use joint IDs reported by the skeleton, never the hit part. Keep a
+-- sample of the upper and lower body so motion of the chest alone cannot
+-- be mistaken for a successful whole-body translation.
+local function shotRig(body)
+    if not body.GetBoneNameFromTable or not body.GetBonePos then return end
+    local rig={weight=0,legs=0}
+    local seen={}
+    for i=0,255 do
+        local name=optional(body,"GetBoneNameFromTable",i)
+        if type(name)~="string" or name=="" then break end
+        local key=name:lower():gsub("^.*[:|/]",""):gsub("[^a-z0-9]",""):gsub("^bip%d*","")
+        key=key:gsub("^left","l"):gsub("^right","r")
+        local region,weight,lower
+        if key=="hips" or key=="pelvis" then region,weight="hips",22
+        elseif key=="chest" or key=="spine2" then region,weight="chest",30
+        elseif key:match("^[lr]thigh$") or key:match("^[lr]upleg$") then region,weight,lower=key,12,true
+        elseif key:match("^[lr]calf$") or key:match("^[lr]leg$") then region,weight,lower=key,6,true
+        elseif key:match("^[lr]upperarm$") or key:match("^[lr]arm$") then region,weight=key,6 end
+        if region and not seen[region] then
+            local pos=vector(optional(body,"GetBonePos",name))
+            if pos and length(pos)>1e-5 then
+                seen[region]=true
+                rig[#rig+1]={id=i,name=name,pos=pos,weight=weight,lower=lower}
+                if lower then rig.legs=rig.legs+1 end
+                rig.weight=rig.weight+weight
+            end
+        end
+    end
+    if seen.hips and seen.chest and rig.legs>=2 then return rig end
+end
+
+-- If only some joints responded, spend just the stalled joints' share.
+-- No point argument means no additional lever arm on the selected part.
+local function spreadShot(body,s,stalled)
+    local mass=optional(body,"GetMass")
+    if type(mass)~="number" or not (mass>=25 and mass<=150) then mass=80 end
+    local budget=mass*length(s.v)/s.rig.weight
+    local count=0
+    for _,joint in ipairs(s.rig) do
+        if not stalled or joint.stalled then
+            if request(body,"AddImpulse",joint.id,zero,unit(s.v),math.min(35,budget*joint.weight)) then
+                count=count+1
+            end
+        end
+    end
+    if count>0 then return "repartition "..count.." zones" end
+end
+
+local function partialShot(body,s,axis)
+    local upper,lower=0,0
+    local threshold=math.min(.045,length(s.v)*.02)
+    for _,joint in ipairs(s.rig) do
+        local point=vector(optional(body,"GetBonePos",joint.name))
+        local progress=point and dot(sub(point,joint.pos),axis)
+        joint.stalled=progress and progress<threshold
+        if progress and joint.lower then lower=math.max(lower,progress)
+        elseif progress then upper=math.max(upper,progress) end
+    end
+    return (upper>=threshold and lower<threshold) or (lower>=threshold and upper<threshold)
+end
+
+local function pushShot(body,s,stage)
+    -- Set a single translation for the entire articulated entity, with
+    -- no spin around the impact point. Keep melee's launch path separate.
+    if stage==1 and request(body,"SetVelocityEx",s.v,zero) then return "SetVelocityEx" end
+    if stage<=2 and request(body,"SetVelocity",s.v) then return "SetVelocity" end
+    if s.rig then return spreadShot(body,s,false) end
+    if centerImpulse(body,s.v) then return "impulsion centrale" end
+end
+
 -- Freeze the contact vector before the 0.3 delay. The holder may
 -- reverse direction, stop or disappear before the ragdoll is ready.
 local function project(body,v)
@@ -87,11 +157,13 @@ local function followLaunch(ctx,id,s,now)
         request(body,"AwakePhysics",1)
         local method
         if s.shot then
-            method=propel(body,s.v,1) or "indisponible"
+            s.rig=shotRig(body)
+            method=pushShot(body,s,1) or "indisponible"
             -- Only retry if the launch failed to move the body along the
             -- requested axis. Falling under gravity alone is not success.
-            if method=="SetVelocity" or method=="SetVelocityEx" then s.stage=1 end
-            ctx.lastPush=string.format("Tir x%g | %s | %s | %s | %.1f m/s",
+            if method=="SetVelocityEx" then s.stage=1
+            elseif method=="SetVelocity" then s.stage=2 end
+            ctx.lastPush=string.format("Tir x%g | %s | %s | corps entier | %s | %.1f m/s",
                 s.force,s.shot,s.source,method,length(s.v))
             ctx.lastShot=ctx.lastPush
         else
@@ -122,6 +194,19 @@ local function followLaunch(ctx,id,s,now)
     local travel,speed=dist,current and length(current)
     if s.shot then
         local axis=unit(s.v)
+        if s.rig and not s.rigChecked then
+            if age<.10 then return true end
+            s.rigChecked=true
+            if partialShot(body,s,axis) then
+                local method=spreadShot(body,s,true)
+                if method then
+                    s.stage=3
+                    ctx.lastShot=ctx.lastPush.." | "..method
+                    ctx.report("Tir | "..method,false)
+                    return true
+                end
+            end
+        end
         travel=delta and dot(delta,axis)
         speed=current and dot(current,axis)
     end
@@ -133,8 +218,10 @@ local function followLaunch(ctx,id,s,now)
     if (s.stage==1 and age>=.15) or (s.stage==2 and age>=.23) then
         s.stage=s.stage+1
         request(body,"AwakePhysics",1)
-        local method=propel(body,s.v,s.stage)
-        if method=="impulsion centrale" or not method then s.stage=3 end
+        local method
+        if s.shot then method=pushShot(body,s,s.stage)
+        else method=propel(body,s.v,s.stage) end
+        if method~="SetVelocity" and method~="SetVelocityEx" then s.stage=3 end
         ctx.report("Relais projection | "..(method or "indisponible"),false)
     end
     return true

@@ -65,6 +65,7 @@ end
 
 -- Only touch the actor's own physics. Rebuilding the character slot or
 -- changing movement control can interfere with the later pickup animation.
+-- The third return value records a manual ragdoll for its first pickup.
 local function transition(e,profile)
     if cfg.mort==0 or protectedActor(e) or profile=="sleep" or profile=="spectator" then
         return "natif"
@@ -75,7 +76,7 @@ local function transition(e,profile)
     if cfg.mort==1 and ended then return "fin reaction" end
     if reaction then
         profile=profileOf(e.actor)
-        if profile=="ragdoll" then return "ragdoll confirme",true end
+        if profile=="ragdoll" then return "ragdoll confirme",true,ended end
         if protectedActor(e) or profile=="sleep" or profile=="spectator" then return "natif" end
     end
 
@@ -84,12 +85,12 @@ local function transition(e,profile)
     local stopped=request(e,"StopAnimation",0,-1)
     if cfg.mort==2 and not protectedActor(e) then
         profile=profileOf(e.actor)
-        if profile=="ragdoll" then return "ragdoll confirme",true end
+        if profile=="ragdoll" then return "ragdoll confirme",true,stopped or ended end
         if profile=="sleep" or profile=="spectator" then return "natif" end
         if request(e.actor,"SetPhysicalizationProfile","ragdoll") then
-            return resultOfRequest(e.actor),true
+            return resultOfRequest(e.actor),true,true
         end
-        if request(e.actor,"RagDollize") then return resultOfRequest(e.actor) end
+        if request(e.actor,"RagDollize") then return resultOfRequest(e.actor),false,true end
     end
     if stopped then return "animation interrompue" end
     if ended then return "fin reaction" end

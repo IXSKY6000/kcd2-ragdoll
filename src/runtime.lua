@@ -164,9 +164,8 @@ local function beginPickup(body,user)
     local hero=player or g_localActor
     if FedhoriaKCD~=mod or cfg.actif==0 or not hero or not user or user.id~=hero.id
         or not body or not body.actor or not body.id or body.id==hero.id or carrying(hero) then return end
-    if pickup and pickup.changed then
-        -- A second pickup can arrive during the previous drop grace period.
-        if pickup.id==body.id then pickup.drop=nil return end
+    if pickup then
+        if pickup.id==body.id and not pickup.drop then return pickup end
         finishPickup(pickup,log)
     end
     pickup=pickupState(body,hero,nowSeconds())
@@ -174,6 +173,15 @@ local function beginPickup(body,user)
     active[body.id],live[body.id]=nil,nil
     releaseAll(ctx)
     log("Prise | contacts suspendus")
+    preparePickup(pickup,body,hero,log)
+    return pickup
+end
+
+local function cancelPickup(s)
+    if s~=pickup then return end
+    finishPickup(s,log)
+    pickup=nil
+    ctx.pickup=false
 end
 
 -- Key records by entity ID. Some engine queries return different Lua tables
@@ -184,6 +192,7 @@ local function observe(e,now,fresh,stage)
     local state,hp,source=life(e)
     local old=live[id]
     if state=="live" or (state=="out" and hp and hp>0) then
+        directFalls[id]=nil
         local record=old or {id=id}
         if fresh then
             fresh[id]=record
@@ -200,8 +209,9 @@ local function observe(e,now,fresh,stage)
     ctx.falls[id],ctx.near[id]=now,true
     stats.started=stats.started+1
     local before=profileOf(e.actor)
-    local method
-    method,s.verify=transition(e,before)
+    local method,forced
+    method,s.verify,forced=transition(e,before)
+    if forced then rememberFall(e) end
     if cfg.contact==1 and cfg.force==10 and not ctx.cooldown[id] and bodyKind(e) then
         s.pass=deathPass(ctx,e,now)
     end
@@ -333,7 +343,7 @@ end
 local function scan(hero,now)
     listenHits()
     listenBodies()
-    listenPickup(beginPickup,warn)
+    listenPickup(beginPickup,cancelPickup,warn)
     local fresh={}
     ctx.near={}
     local function collect(list)
@@ -406,6 +416,7 @@ local function advance(id,s,now)
         s.verify=nil
         if age<=0.080 then
             local result=verifyTransition(e)
+            if result and profileOf(e.actor)=="ragdoll" then rememberFall(e) end
             if result then log("Verification apres chute | "..result) end
         end
     end
@@ -482,7 +493,7 @@ local function tick()
         notice("Capteurs prets")
         log("Capteurs prets | "..ctx.detail)
     end
-    if tracking or next(live) or next(active) or next(ctx.flights) then return 16 end
+    if (pickup and not pickup.checked and not pickup.repeatGrab) or tracking or next(live) or next(active) or next(ctx.flights) then return 16 end
     return 100
 end
 
@@ -493,10 +504,11 @@ function mod.start()
     bannerAt=nil
     cfg.tout=0 -- Never carry the broad diagnostic over a game load.
     pickup=nil
+    directFalls={}
     reset()
     listenHits()
     listenBodies()
-    listenPickup(beginPickup,warn)
+    listenPickup(beginPickup,cancelPickup,warn)
     local function loop()
         if session~=generation then return end
         if FedhoriaKCD~=mod then releaseAll(ctx) return end

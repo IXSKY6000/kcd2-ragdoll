@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("BANANE 0.22.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("PASTEQUE 0.23.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="BANANE")
-    local label="Fedhoria BANANE 0.22.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="PASTEQUE")
+    local label="Fedhoria PASTEQUE 0.23.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -1639,6 +1639,7 @@ local function grabScene()
     g.BasicAIActions={OnGrabCorpse=function(target,user,slot)
         assert(target==b and user==e and slot==3)
         state.calls=state.calls+1
+        if state.hook then return state.hook(target,user,slot) end
         return nil,"original",slot
     end}
     g:wait(.12)
@@ -1839,16 +1840,16 @@ check("player arrows, bolts and balls have equal speed regardless of incoming ve
         assert(b.profile=="ragdoll" and #b.launches==0)
         g:wait(.17)
         assert(#b.launches==1 and #b.pushes==0)
-        near(b.launches[1].y,12*.8)
-        near(b.launches[1].z,-12*.6)
-        assert(g:cmd("os"):find("Tir x10") and g:cmd("os"):find("direction jeu"))
+        near(b.launches[1].y,2.4*.8)
+        near(b.launches[1].z,-2.4*.6)
+        assert(g:cmd("os"):find("Tir x2") and g:cmd("os"):find("direction jeu"))
     end
 end)
 check("a projectile ID works at x10 and duplicate callbacks cannot add a second push",function()
     local g=world()
     local b=g:npc(2)
     b.dead=true
-    g.FedhoriaKCD.set("force",10)
+    g.FedhoriaKCD.set("projectile",10)
     local h=projectile(g,b,"normal")
     h.projectileId=handle("0100000000000333")
     g.SinglePlayer.Client:OnHit(h)
@@ -1936,8 +1937,8 @@ check("two-point fallback is normalized from the captured player position and su
         origin.x,h.pos.y=200,500
         g:wait(.28)
         assert(#b.launches==1 and g:cmd("os"):find("2 points"))
-        near(b.launches[1].x,-7.2)
-        near(b.launches[1].y,9.6)
+        near(b.launches[1].x,-1.44)
+        near(b.launches[1].y,1.92)
         near(b.launches[1].z,0)
     end
 end)
@@ -1956,16 +1957,16 @@ check("direction without point, target centre fallback, and a distinct live game
         assert(a==nil and r=="native" and t==b)
         g:wait(.29)
         assert(#b.launches==1)
-        near(b.launches[1].z,direction and -7.2 or 12)
+        near(b.launches[1].z,direction and -1.44 or 2.4)
     end
 end)
 check("console power changes and cancellation stay independent across melee and shots",function()
     local g=world()
     local b=g:npc(2)
     b.dead=true
-    assert(g:cmd("export"):find("projectile=10"))
+    assert(g:cmd("export"):match("projectile=2$"))
     for _,amount in ipairs({-1,21,"nan"}) do g.FedhoriaKCD.set("projectile",amount) end
-    assert(g:cmd("status"):find("projectile=10"))
+    assert(g:cmd("status"):find("projectile=2 "))
     g.FedhoriaKCD.set("projectile","2,5")
     assert(g:cmd("export"):find("force=5") and g:cmd("export"):find("projectile=2.5"))
     g.SinglePlayer.Client:OnHit(projectile(g,b,"arrow"))
@@ -2024,7 +2025,7 @@ check("OnShoot retains native results and ray output, requires a real release, a
         g:wait(.38)
         assert(#b.launches==(reason=="ok" and 1 or 0) and #other.launches==0,reason)
         if reason=="ok" then
-            near(b.launches[1].y,12)
+            near(b.launches[1].y,2.4)
             assert(g:cmd("os"):find("OnShoot estime"))
         end
     end
@@ -2040,7 +2041,7 @@ check("a native impact beats the sight-line estimate even when shooter is missin
     g.SinglePlayer.Client:OnHit(h)
     g:wait(.28)
     assert(#b.launches==1 and g:cmd("os"):find("direction jeu"))
-    near(b.launches[1].z,-7.2)
+    near(b.launches[1].z,-1.44)
 end)
 check("ammo consumption without callbacks needs one aligned fresh fall, never a reload, old body, wall or transfer",function()
     for _,why in ipairs({"ok","noRay","old","reload","wall","noAmmo","offAxis","transfer"}) do
@@ -2057,7 +2058,7 @@ check("ammo consumption without callbacks needs one aligned fresh fall, never a 
         local expected=why=="ok" or why=="noRay"
         assert(#b.launches==(expected and 1 or 0),why.." "..table.concat(g.messages," "))
         if expected then
-            near(b.launches[1].y,12)
+            near(b.launches[1].y,2.4)
             assert(g:cmd("os"):find("munition estimee"))
         end
     end
@@ -2066,18 +2067,23 @@ check("when physics ignores the first launch, the retry preserves the direction 
     local g=world()
     local b=g:npc(2)
     b.dead=true
-    local retry
-    function b:SetVelocityEx(vel)
-        assert(not retry)
-        retry=vel
+    local first
+    function b:SetVelocityEx(vel,angular)
+        assert(not first and mag(angular)==0)
+        first=vel
+    end
+    function b:SetVelocity(vel)
+        self.launches[#self.launches+1]=vel
         self.velocity=vel
     end
     g.SinglePlayer.Client:OnHit(projectile(g,b,"bullet"))
     g:wait(.65)
-    assert(#b.launches==1 and retry)
-    near(mag(retry),12)
-    near(retry.y,9.6)
-    near(retry.z,-7.2)
+    local retry=b.launches[1]
+    assert(#b.launches==1 and first)
+    near(mag(first),2.4)
+    near(mag(retry),2.4)
+    near(retry.y,1.92)
+    near(retry.z,-1.44)
 end)
 check("a delayed direction replaces a pending sight-line estimate without stacking launches",function()
     local g,b=rangedScene()
@@ -2091,7 +2097,7 @@ check("a delayed direction replaces a pending sight-line estimate without stacki
     g.SinglePlayer.Client:OnHit(projectile(g,b,"bolt"))
     g:wait(.18)
     assert(#b.launches==1 and g:cmd("tir"):find("direction jeu"))
-    near(b.launches[1].z,-7.2)
+    near(b.launches[1].z,-1.44)
 end)
 check("a different shooter or a melee hit cancels a stale fallback for the same target",function()
     for _,other in ipairs({true,false}) do
@@ -2105,6 +2111,169 @@ check("a different shooter or a melee hit cancels a stale fallback for the same 
         g.SinglePlayer.Client:OnHit(h)
         g:wait(.55)
         assert(#b.launches==0)
+    end
+end)
+
+local function firstGrabScene()
+    local g,e,b,s=grabScene()
+    b.dead,b.profile=false,"alive"
+    setHealth(b,20)
+    g:wait(.16)
+    b.hp,b.dead=0,true
+    g.SinglePlayer.Client:OnHit({target=b})
+    g:wait(.50)
+    assert(#s.profiles==1 and b.profile=="ragdoll" and b.stops==1)
+    return g,e,b,s
+end
+
+check("the first native grab sees the released pose, the second is left entirely to the game",function()
+    local g,e,b,s=firstGrabScene()
+    s.hook=function(target,user,n)
+        s.sample=target.profile
+        s.held=true
+        return nil,"native",n
+    end
+    local a,r,n=g.BasicAIActions.OnGrabCorpse(b,e,3)
+    assert(a==nil and r=="native" and n==3 and s.sample=="unragdoll")
+    g:wait(.35)
+    assert(#s.profiles==2 and s.updates[1] and s.updates[2])
+    s.held=false
+    g:wait(.6)
+    assert(b.profile=="ragdoll" and #s.profiles==3 and s.updates[3]==false)
+    g.BasicAIActions.OnGrabCorpse(b,e,3)
+    g:wait(.4)
+    s.held=false
+    g:wait(.6)
+    assert(s.sample=="ragdoll" and #s.profiles==3 and #s.updates==3 and s.calls==2)
+    assert(#b.launches+#b.pushes==0)
+end)
+
+check("first-grab rejection and a silent cancellation restore the corpse and preserve a retry",function()
+    for _,mode in ipairs({"false","timeout","toggle","guard"}) do
+        local g,e,b,s=firstGrabScene()
+        if mode=="guard" then
+            function e.actor:CanGrabCorpse(id) return id==b.id and b.profile=="ragdoll" end
+        end
+        s.hook=function(target)
+            s.sample=target.profile
+            if mode=="false" then return false,"denied" end
+        end
+        local ok,reason=g.BasicAIActions.OnGrabCorpse(b,e,3)
+        if mode=="false" then assert(ok==false and reason=="denied" and b.profile=="ragdoll") end
+        if mode=="guard" then assert(s.sample=="ragdoll") end
+        if mode=="toggle" then g:cmd("toggle") end
+        g:wait(3.4)
+        assert(b.profile=="ragdoll" and #s.profiles==3 and s.updates[#s.updates]==false,mode)
+        if mode=="toggle" then g:cmd("toggle") end
+        e.actor.CanGrabCorpse=nil
+        s.hook=nil
+        g.BasicAIActions.OnGrabCorpse(b,e,3)
+        assert(b.profile=="unragdoll" and s.calls==2)
+    end
+end)
+
+check("the first pickup retries a silent profile rejection only once and respects native drop physics",function()
+    local g,e,b,s=firstGrabScene()
+    local original=b.actor.SetPhysicalizationProfile
+    local attempts=0
+    function b.actor:SetPhysicalizationProfile(name)
+        attempts=attempts+1
+        if attempts>1 then original(self,name) end
+    end
+    g.BasicAIActions.OnGrabCorpse(b,e,3)
+    assert(attempts==1 and b.profile=="ragdoll")
+    s.held=true
+    g:wait(1.2)
+    assert(attempts==2 and b.profile=="unragdoll")
+    s.held,b.profile=false,"ragdoll"
+    g:wait(.8)
+    assert(attempts==2 and s.updates[#s.updates]==false)
+end)
+
+check("pre-grab changes require this session's direct fall, a free dead actor and an eligible grab",function()
+    for _,mode in ipairs({"reload","KO","attached","alive","denied","disabled","mode1"}) do
+        local g,e,b,s=firstGrabScene()
+        if mode=="reload" then g.restart()
+        elseif mode=="KO" then b.out=true
+        elseif mode=="attached" then function b:GetParent() return {id=300} end
+        elseif mode=="alive" then b.dead=false
+        elseif mode=="denied" then function e.actor:CanGrabCorpse() return false end
+        elseif mode=="disabled" then g:cmd("toggle")
+        elseif mode=="mode1" then g.FedhoriaKCD.set("mort",1) end
+        g.BasicAIActions.OnGrabCorpse(b,e,3)
+        assert(#s.profiles==1 and #s.updates==0 and s.calls==1,mode)
+    end
+end)
+
+check("whole-body shots prefer translation with zero spin and never pile impulses on a moving rig",function()
+    local g=world()
+    local b=g:npc(2)
+    b.dead=true
+    local launches=0
+    function b:SetVelocityEx(vel,angular)
+        assert(mag(angular)==0)
+        near(vel.y,2.4)
+        self.velocity=vel
+        launches=launches+1
+        for _,point in pairs(self.p) do point.y=point.y+.25 end
+    end
+    local hits=0
+    function b:AddImpulse() hits=hits+1 end
+    local h=projectile(g,b,"arrow")
+    h.dir=front
+    g.SinglePlayer.Client:OnHit(h)
+    g:wait(.75)
+    assert(launches==1 and #b.launches==0 and hits==0 and g:cmd("tir"):find("corps entier"))
+end)
+check("chest-only movement sends one bounded correction to the stationary pelvis and legs",function()
+    local g=world()
+    local b=g:npc(2)
+    b.dead=true
+    function b:SetVelocityEx(vel)
+        self.velocity=vel
+        for _,bone in ipairs({"chest","Lshoulder","Rshoulder"}) do self.p[bone].y=self.p[bone].y+.3 end
+    end
+    local parts={}
+    function b:AddImpulse(part,point,dir,n)
+        parts[part]=(parts[part] or 0)+1
+        assert(mag(point)==0 and dir.y==1 and n>0 and n<=35)
+    end
+    local h=projectile(g,b,"bolt")
+    h.dir,h.ipart=front,1
+    g.SinglePlayer.Client:OnHit(h)
+    g:wait(.75)
+    assert(not parts[1] and not parts[8] and not parts[15])
+    for _,i in ipairs({0,4,5,11,12}) do assert(parts[i]==1,i) end
+    assert(#b.launches==0 and g:cmd("tir"):find("repartition 5 zones"))
+end)
+check("a missing global binding spreads a single bounded shot budget across the rig",function()
+    local g=world()
+    local b=g:npc(2)
+    b.dead=true
+    b.SetVelocity=nil
+    local total,parts=0,{}
+    function b:AddImpulse(part,point,dir,n)
+        total=total+n
+        parts[part]=(parts[part] or 0)+1
+        assert(part>=0 and mag(point)==0 and n>0 and n<=35)
+    end
+    g.SinglePlayer.Client:OnHit(projectile(g,b,"bullet"))
+    g:wait(.75)
+    assert(total>0 and total<=80*2.4)
+    for _,i in ipairs({0,1,4,5,8,11,12,15}) do assert(parts[i]==1,i) end
+end)
+check("an interrupted native reaction also releases the first pose while an already-native ragdoll is untouched",function()
+    for _,native in ipairs({true,false}) do
+        local g,e,b,s=grabScene()
+        b.dead,b.profile=false,"alive"
+        setHealth(b,20)
+        g:wait(.15)
+        b.hitDeathReactions={EndCurrentReaction=function() b.profile="ragdoll" end}
+        b.hp,b.dead=0,true
+        if native then b.profile="ragdoll" end
+        g:wait(.38)
+        g.BasicAIActions.OnGrabCorpse(b,e,3)
+        assert(b.profile==(native and "ragdoll" or "unragdoll"))
     end
 end)
 print(total.." tests passed")
