@@ -129,7 +129,6 @@ local function heldSegment(e,root,slot,state,now)
     if state.token~=token or (not state.joint and now>=(state.retry or 0)) then
         state.joint=jointName(e,slot)
         state.token,state.retry=token,now+1
-        state.prev=nil
     end
     local joint=state.joint
     local base=joint and vector(optional(e,"GetBonePos",joint))
@@ -146,5 +145,5 @@ local function heldSegment(e,root,slot,state,now)
         source="estimation "..joint.." "..axis
     end
     if length(sub(a,root))>3 or length(sub(a,b))<0.12 then return nil,"pose invalide" end
-    return {a=a,b=b,time=now,source=source,skip=child and child.id},source
+    return {a=a,b=b,identity=token.."|"..source.."|"..tostring(child and child.id)},source
 end

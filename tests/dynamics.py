@@ -8,7 +8,7 @@ import numpy as np
 import mujoco as mj
 from lupa.lua51 import LuaRuntime
 
-def model():
+def model(proxy=""):
     xml = """
     <mujoco><option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
     <default>
@@ -58,11 +58,10 @@ def model():
               </body>
             </body>
           </body>"""
-    return mj.MjModel.from_xml_string(xml+"</body></worldbody></mujoco>")
+    return mj.MjModel.from_xml_string(xml+"</body>"+proxy+"</worldbody></mujoco>")
 
 def simulate(package, sign, mode, period):
-    # Rest the articulated body on the floor, then sweep a virtual segment
-    # past the forearm. The Lua in the shipped PAK does all contact decisions.
+    # Let the mannequin come to rest before introducing the moving object.
     m=model()
     d=mj.MjData(m)
     half=np.sqrt(.5)
@@ -87,24 +86,6 @@ def simulate(package, sign, mode, period):
     def arr(v):
         return np.array([v.x,v.y,v.z],dtype=float)
     g=lua.globals()
-    contacts=[]
-    def impulse(idx,pt,direction,n):
-        assert idx>0 and n<=9
-        contacts.append((g.time,m.body(idx).name,n))
-        mj.mj_applyFT(m,d,arr(direction)*(n/m.opt.timestep),np.zeros(3),arr(pt),idx,d.qfrc_applied)
-    def ray(pos,delta):
-        geom=np.array([-1],dtype=np.int32)
-        axis=arr(delta)
-        length=np.linalg.norm(axis)
-        axis/=length
-        distance=mj.mj_ray(m,d,arr(pos),axis,None,True,-1,geom)
-        if not 0<=distance<=length:
-            return lua.table()
-        body=int(m.geom_bodyid[geom[0]])
-        hit=lua.table(pos=vec(*(arr(pos)+distance*axis)),dist=distance,partid=body)
-        if body: hit.entity=g.npc
-        return lua.table_from([hit])
-    g.ray,g.impulse=ray,impulse
     g.root=vec(*d.body("pelvis").xpos)
     lua.execute("""
         time=0
@@ -117,37 +98,84 @@ def simulate(package, sign, mode, period):
                    GetItemInHand=function(self,hand) if hand==0 then return "test" end end}}
         npc={id=2,class="NPC",actor={IsDead=function() return true end}}
         function npc:GetWorldPos() return root end
-        function npc:GetMass() return 80 end
-        function npc:AddImpulse(id,p,dir,n) impulse(id,p,dir,n) end
-        Physics={RayWorldIntersection=function(p,v) return ray(p,v) end}
+        entities={[2]=npc}
         System={GetCurrTime=function() return time end,
-                GetEntity=function() return npc end,
+                GetEntity=function(id) return entities[id] end,
                 GetEntitiesInSphere=function() return {npc} end,LogAlways=function(m) report(m) end}
     """)
     logs=[]
     g.report=logs.append
+    lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
-    if mode=="off":
-        g.FedhoriaKCD.set("contact","0")
-    for step in range(int(.85/period)):
+    base=anchor.copy()
+    base[2]=1.25 if mode=="miss" else .865
+    base[1]-=.20*sign
+    g.base=vec(*base)
+    g.callback()
+    obj=g.proxy
+    assert obj and obj.gate==0,logs
+    # Build exactly the set of spheres created by the Lua. The test primitive
+    # has its origin on its base (see engine.lua). Local Y points down.
+    xml='<body name="proxy" gravcomp="1"><freejoint/>'
+    for slot in obj.slots.values():
+        pos=arr(slot.pos)+np.array([0,0,.5*slot.scale])
+        xyz=" ".join(map(str,pos))
+        mass=obj.mass/(len(obj.slots)+1)
+        xml+=(f'<geom type="sphere" pos="{xyz}" size="{slot.scale/2}" '
+              f'mass="{mass}" contype="4" conaffinity="1"/>')
+    new=model(xml+"</body>")
+    state=mj.MjData(new)
+    state.qpos[:m.nq]=d.qpos
+    state.qvel[:m.nv]=d.qvel
+    state.qpos[-7:-4]=arr(obj.pos)
+    state.qpos[-4:]=[half,-half,0,0]
+    start=m.ngeom
+    m,d=new,state
+    m.geom_conaffinity[start:]=0
+    mj.mj_forward(m,d)
+    assert abs(m.body("proxy").mass[0]-3)<1e-5
+    def overlap():
+        # The equivalent of CheckCollisions. Distances are queried even when
+        # response is off. Only MuJoCo's native solver produces contact forces.
+        hits=lua.table()
+        for i in range(start,m.ngeom):
+            for j in range(start):
+                if mj.mj_geomDistance(m,d,i,j,.01,None)<0:
+                    collider=g.npc if j else None
+                    if mode=="blocked":
+                        hits[2]=lua.table(collider=lua.table(id=9))
+                    hits[1]=lua.table(collider=collider)
+                    return lua.table(contacts=hits)
+        return lua.table(contacts=hits)
+    g.overlap=overlap
+    active=0
+    travel=[]
+    for step in range(1,int(1.05/period)):
         g.time=step*period
-        base=anchor.copy()
-        base[2]+=.82 if mode!="miss" else 1.25
         if mode!="still":
-            base[1]+=sign*np.clip((g.time-.30)*3,-.25,.25)
+            speed=.55 if mode=="slow" else 1.4
+            base[1]=anchor[1]+sign*np.clip((g.time-.12)*speed-.20,-.20,.13)
         g.base=vec(*base)
+        obj.pos=vec(*d.body("proxy").xpos)
+        rotation=d.body("proxy").xmat.reshape((3,3))
+        obj.axis=vec(*rotation[:,1])
         g.callback()
-        mj.mj_step(m,d)
-        d.qfrc_applied[:]=0
-        mj.mj_step(m,d,nstep=int(round(period/m.opt.timestep))-1)
-    change=d.body(wrist).xpos-initial
-    print(f"{mode:6s} {wrist} dt={period:.3f}s contacts={len(contacts)} wrist shift={change[1]:.3f}m")
-    if mode=="touch":
-        assert len(contacts)==1 and contacts[0][1]==elbow,(contacts,logs)
-        assert 0.01 < sign*change[1] < .6
+        assert g.spawns==1 and not obj.destroyed,logs
+        # Only the independent proxy gets velocity commands.
+        d.qvel[-6:-3]=arr(obj.velocity)
+        d.qvel[-3:]=rotation.T @ arr(obj.spin)
+        active+=int(obj.gate!=0)
+        m.geom_conaffinity[start:]=1 if obj.gate else 0
+        mj.mj_step(m,d,nstep=round(period/m.opt.timestep))
+        travel.append(sign*(d.body(wrist).xpos[1]-initial[1]))
+    peak=max(travel)
+    print(f"{mode:7s} {wrist} dt={period:.3f}s active frames={active} wrist shift={peak:.3f}m")
+    if mode in ("touch","slow"):
+        assert active and .005<peak<.5,(logs,travel)
     else:
-        assert not contacts and np.linalg.norm(change)<.01,(contacts,logs)
+        assert active==0 and max(map(abs,travel))<.01,(logs,travel)
     assert d.body("pelvis").xpos[2]<.20
+    assert not np.any(d.xfrc_applied) and not np.any(d.qfrc_applied)
 
 if __name__=="__main__":
     root=Path(__file__).resolve().parents[1]
@@ -157,5 +185,5 @@ if __name__=="__main__":
     package=build(False,flat=True)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","miss","still","off"):
+            for mode in ("touch","slow","miss","still","blocked"):
                 simulate(package,sign,mode,period)

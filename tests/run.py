@@ -64,4 +64,4 @@ for diagnostic in (False, True):
         fallback = Path(tmp, "boot.lua")
         fallback.write_bytes(boot)
         executable = sys.argv[1] if len(sys.argv)>1 else "lua5.1"
-        subprocess.run([executable, str(ROOT/"tests/check.lua"), str(entry), str(fallback), str(diagnostic)], check=True)
+        subprocess.run([executable, str(ROOT/"tests/check.lua"), str(entry), str(fallback), str(diagnostic), str(ROOT/"tests/engine.lua")], check=True)

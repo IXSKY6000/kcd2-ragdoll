@@ -25,19 +25,20 @@ end
 local ctx
 function mod.os()
     notice(ctx.detail)
-    log(string.format("Objet | %s | sondes=%d | contacts=%d",ctx.detail,ctx.probes,ctx.count))
+    log(string.format("Objet | %s | formes=%d | tests=%d | contacts=%d",ctx.detail,ctx.ready,ctx.probes,ctx.count))
 end
 
 local function onContact(context,n,t,isPlayer,mode)
     local who=isPlayer and "joueur" or "PNJ"
-    log(string.format("Contact #%d | %s | %s | impulsion demandee %.2f",context.count,who,mode,n))
+    log(string.format("Contact #%d | %s | %s | forme %d volumes",context.count,who,mode,n))
     if t>=context.nextNotice then
-        notice("Contact "..who.." | "..mode)
+        notice("Contact physique "..who.." | "..mode)
         context.nextNotice=t+0.65
     end
 end
 
 local function reset()
+    releaseAll(ctx)
     live,active={},{}
     stats={scans=0,nearby=0,started=0}
     ctx=newContacts()
@@ -49,9 +50,9 @@ reset()
 
 function mod.status()
     notice(string.format("PNJ %d | Chutes %d | Contacts %d",stats.nearby,stats.started,ctx.count))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d sondes=%d | %s",
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d | %s",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        ctx.count,ctx.probes,ctx.detail))
+        ctx.count,ctx.probes,ctx.ready,ctx.detail))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -87,7 +88,7 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
-            ctx.holders={}
+            releaseAll(ctx)
             cfg[name]=n
             log(name.."="..tostring(n))
             return
@@ -98,7 +99,7 @@ end
 
 function mod.reset()
     if cfg.actif==0 then reset() end
-    ctx.holders={}
+    releaseAll(ctx)
     defaults()
     mod.export()
 end
@@ -206,9 +207,6 @@ local function scan(hero,now)
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC_Female"))
     end
     ctx.bodies=bodies
-    for id,t in pairs(ctx.cooldown) do
-        if t<=now then ctx.cooldown[id]=nil end
-    end
     live=fresh
     stats.nearby=0
     for _ in pairs(live) do stats.nearby=stats.nearby+1 end
@@ -267,6 +265,7 @@ end
 local function tick()
     local hero=player or g_localActor
     if cfg.actif==0 or not hero then
+        releaseAll(ctx)
         live,active,ctx={},{},newContacts()
         return 400
     end
@@ -295,7 +294,12 @@ local function tick()
         if not ok then warn("simulation",keep) end
         if not ok or not keep then active[id]=nil end
     end
+    local previous=ctx.ready
     local tracking=contacts(ctx,hero,live,now,onContact,warn)
+    if previous==0 and ctx.ready>0 then
+        notice("Forme physique prete")
+        log("Forme physique prete | "..ctx.detail)
+    end
     if tracking or next(live) then return 16 end
     if next(active) then return 33 end
     return 100
@@ -308,10 +312,12 @@ function mod.start()
     reset()
     listenHits()
     local function loop()
-        if session~=generation or FedhoriaKCD~=mod then return end
+        if session~=generation then return end
+        if FedhoriaKCD~=mod then releaseAll(ctx) return end
         local ok,delay=pcall(tick)
         if not ok then
             warn("boucle",delay)
+            releaseAll(ctx)
             live,active,ctx={},{},newContacts()
             delay=1000
         end
