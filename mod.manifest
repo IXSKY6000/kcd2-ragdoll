@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>CASSIS - Projection de la version 0.3 TEST dirigée par les sphères.</description>
+    <description>RAISIN - Poussée guidée par le vecteur 3D de chaque sphère.</description>
     <author>IXSKY6000</author>
-    <version>0.18.0</version>
+    <version>0.19.0</version>
   </info>
 </kcd_mod>

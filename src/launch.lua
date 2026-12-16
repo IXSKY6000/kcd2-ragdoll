@@ -14,29 +14,12 @@ local function bodyKind(e)
     if hp and hp<=0 then return "0 PV" end
 end
 
--- At high gain the local reaction is paired with the whole-body motion
--- used by the original TEST. Never apply this to props in fed_tout.
-local function flat(v)
-    return vec(v.x,v.y,0)
-end
-
-local function launchVelocity(owner,c,fresh)
-    local horizontal=flat(c.velocity)
-    if length(horizontal)<c.speed*.15 then
-        -- A nearly vertical stroke needs a horizontal direction to travel.
-        local from=vector(optional(owner,"GetWorldPos"))
-        horizontal=from and flat(sub(c.point,from)) or zero
-        if length(horizontal)<.05 then
-            horizontal=flat(vector(optional(owner,"GetDirectionVector")) or zero)
-        end
-    end
-    if length(horizontal)<.001 then return end
-    local strength=(cfg.force-2)/8*clamp(c.speed/1.2,.15,1)
-    local speed,lift=6.1,2.65
-    if fresh then speed,lift=5.55,2.1 end
-    local v=mul(unit(horizontal),speed*strength)
-    v.z=lift*strength
-    return v
+-- Scale all three components by the same positive factor. At x10
+-- retain the old launch speed (~6 m/s) along the measured sphere path.
+local function launchVelocity(c)
+    local gain=(cfg.force-2)/8
+    if cfg.force<10 then gain=gain*clamp(c.speed/1.2,.15,1) end
+    return mul(unit(c.velocity),6*gain)
 end
 
 local function centerImpulse(body,v)
@@ -53,10 +36,8 @@ local function propel(body,v,stage)
     if centerImpulse(body,v) then return "impulsion centrale" end
 end
 
-local function launch(ctx,body,owner,c,now)
-    local fresh=ctx.falls[body.id] and now-ctx.falls[body.id]<.35
-    local v=launchVelocity(owner,c,fresh)
-    if not v then return end
+local function launch(ctx,body,c,now)
+    local v=launchVelocity(c)
     local pos=vector(optional(body,"GetCenterOfMassPos"))
     local field=pos and "GetCenterOfMassPos" or "GetWorldPos"
     pos=pos or vector(optional(body,field))
@@ -68,23 +49,17 @@ local function launch(ctx,body,owner,c,now)
     return true
 end
 
--- Unchanged motion from 0.3.0 TEST (2fe50f1). The contacting sphere
--- supplies the lateral unit vector in place of the character's right axis.
-local function testMotion(e,s)
-    local v=add(mul(s.right,2.4),vec(0,0,5.5))
-    if request(e,"SetVelocity",v) then return "SetVelocity" end
-    if request(e,"AddImpulse",-1,zero,unit(v),240) then return "AddImpulse" end
+-- Freeze the contact vector before the 0.3 delay. The holder may
+-- reverse direction, stop or disappear before the ragdoll is ready.
+local function project(body,v)
+    if request(body,"SetVelocity",v) then return "SetVelocity" end
+    if request(body,"AddImpulse",-1,zero,unit(v),240) then return "AddImpulse" end
     return "indisponible"
 end
 
-local function queueTest(ctx,body,c,now)
-    local horizontal=flat(c.velocity)
-    if length(horizontal)<.01 then
-        local front=vector(optional(body,"GetDirectionVector")) or vec(0,1,0)
-        horizontal=vec(front.y,-front.x,0)
-    end
+local function queueProjection(ctx,body,c,now)
     local start=ctx.falls[body.id] or now
-    ctx.flights[body.id]={at=now,due=start+.15,right=unit(horizontal,vec(1,0,0)),
+    ctx.flights[body.id]={at=now,due=start+.15,v=launchVelocity(c),
         class=body.class,force=10,index=c.index,source=c.source,stage=3}
     ctx.cooldown[body.id]=now+.55
 end
@@ -106,27 +81,30 @@ local function followLaunch(ctx,id,s,now)
         s.field=s.origin and "GetCenterOfMassPos" or "GetWorldPos"
         s.origin=s.origin or vector(optional(body,s.field))
         request(body,"AwakePhysics",1)
-        local method=testMotion(body,s)
-        ctx.lastPush=string.format("TEST 0.3 | boule %d | %s | %s",s.index+1,s.source,method)
+        local method=project(body,s.v)
+        ctx.lastPush=string.format("Vecteur 3D | boule %d | %s | %s | (%.2f,%.2f,%.2f)",
+            s.index+1,s.source,method,s.v.x,s.v.y,s.v.z)
         ctx.report(ctx.lastPush,true)
         if method=="indisponible" then return false end
         ctx.pushes=ctx.pushes+1
         return true
     end
     local pos=s.origin and vector(optional(body,s.field))
-    local dist=pos and length(flat(sub(pos,s.origin)))
+    local delta=pos and sub(pos,s.origin)
+    local dist=delta and length(delta)
     if age>=1.25 then
         if dist and dist<30 then
-            ctx.report(string.format("Deplacement horizontal %.2f m | x%g",dist,s.force),true)
+            local horizontal=math.sqrt(delta.x*delta.x+delta.y*delta.y)
+            ctx.report(string.format("Deplacement horizontal %.2f m | dz %.2f m | x%g",horizontal,delta.z,s.force),true)
         else
             ctx.report("Deplacement non mesurable",false)
         end
         return false
     end
     local current=vector(optional(body,"GetVelocity"))
-    local goal=length(flat(s.v))
+    local goal=length(s.v)
     -- The game may reset a velocity in the first few frames of a fall.
-    if (dist and dist>math.min(.10,goal*.05)) or (age>=.10 and current and length(flat(current))>goal*.25) then
+    if (dist and dist>math.min(.10,goal*.05)) or (age>=.10 and current and length(current)>goal*.25) then
         s.stage=3
         return true
     end

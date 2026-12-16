@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("CASSIS 0.18.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("RAISIN 0.19.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="CASSIS")
-    local label="Fedhoria CASSIS 0.18.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="RAISIN")
+    local label="Fedhoria RAISIN 0.19.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -1267,8 +1267,8 @@ check("x9 combines a surface impulse with measured whole-body motion once",funct
     g:overlapBody(5,27,v(-.043,.39,.214))
     g:wait(.02)
     assert(#b.launches==1 and #b.pushes==1 and b.wakes==1)
-    near(b.velocity.x,6.1*7/8)
-    near(b.velocity.z,2.65*7/8)
+    near(b.velocity.x,6*7/8)
+    near(b.velocity.z,0)
     near(b.pushes[1].pos.y,.39)
     assert(b.pushes[1].part==27)
     assert(g:cmd("os"):find("SetVelocity"))
@@ -1367,23 +1367,25 @@ check("tracked fatal hit still launches after the sphere stops, before the next 
     assert(b.profile=="ragdoll" and b.stops==1)
     g:wait(.02)
     assert(#b.launches==1 and #b.pushes==1 and b.pushes[1].part==8)
-    near(b.launches[1].x,5.55*7/8)
-    near(b.launches[1].z,2.1*7/8)
+    near(b.launches[1].x,6*7/8)
+    near(b.launches[1].z,0)
     assert(g:cmd("os"):find("OnHit"))
 end)
 
 check("a hit fallback needs a held sensor, a matching shooter, a nearby point and an eligible target",function()
-    for _,cause in ipairs({"wrong","far","live","missing","holstered","correct"}) do
+    for _,cause in ipairs({"wrong","far","live","missing","holstered","still","correct"}) do
         local g,e,b=high()
         if cause=="live" then b.profile,b.dead="alive",false end
         if cause=="holstered" then e.drawn=false end
         local hit={target=b,shooterId=cause=="wrong" and 14 or e.id,
             pos=v(-.08,cause=="far" and 15 or .39,.2),dir=v(0,0,-1)}
         if cause=="missing" then hit.pos=nil end
+        b.GetBoneNameFromTable=nil
+        if cause~="still" then e.base.y=e.base.y+.04 end
         g.SinglePlayer.Client:OnHit(hit)
         g:wait(.045)
         assert(#b.launches==(cause=="correct" and 1 or 0),cause)
-        if cause=="correct" then assert(b.launches[1].y>4 and b.launches[1].z>0) end
+        if cause=="correct" then near(b.launches[1].y,5.25) near(b.launches[1].z,0) end
     end
 end)
 
@@ -1421,7 +1423,7 @@ check("x9 never projects living actors, the player or props in diagnostic mode",
     assert(count==10 and #b.launches==0 and #b.pushes==0)
 end)
 
-check("0.3 TEST at default gain waits for 150 ms then uses the moving sphere direction once",function()
+check("3D projection at default gain waits for 150 ms then uses the moving sphere direction once",function()
     for _,side in ipairs({1,-1}) do
         local g,e,b=scene(nil,nil,true)
         g:wait(.12)
@@ -1431,15 +1433,15 @@ check("0.3 TEST at default gain waits for 150 ms then uses the moving sphere dir
         assert(#b.launches==0 and #b.pushes==0)
         g:wait(.04)
         assert(#b.launches==1 and #b.pushes==0 and b.wakes==1)
-        near(b.launches[1].x,side*2.4)
+        near(b.launches[1].x,side*6)
         near(b.launches[1].y,0)
-        near(b.launches[1].z,5.5)
-        assert(table.concat(g.hud," "):find("TEST 0.3 | boule 6 | surface | SetVelocity",1,true))
+        near(b.launches[1].z,0)
+        assert(table.concat(g.hud," "):find("Vecteur 3D | boule 6 | surface | SetVelocity",1,true))
         g:wait(.9)
         assert(#b.launches==1 and #b.pushes==0 and g:cmd("status"):find("poussees=1"))
     end
 end)
-check("0.3 uses the cached pass at death even if the collider and sensor disappear",function()
+check("3D projection uses the cached pass at death even if the collider and sensor disappear",function()
     for _,why in ipairs({"near","far","still","off","carry","live"}) do
         local g,e,b=scene(nil,nil,true)
         b.dead,b.profile=false,"alive"
@@ -1459,8 +1461,8 @@ check("0.3 uses the cached pass at death even if the collider and sensor disappe
         g:wait(.12)
         assert(#b.launches==(why=="near" and 1 or 0),why)
         if why=="near" then
-            near(b.launches[1].x,-2.4)
-            near(b.launches[1].z,5.5)
+            near(b.launches[1].x,-6)
+            near(b.launches[1].z,0)
             assert(b.stops==1 and table.concat(g.messages," "):find("passage | SetVelocity"))
         end
     end
@@ -1472,7 +1474,7 @@ check("0.3 fallback keeps the original central 240 impulse and cancels stale tar
         b.SetVelocity=nil
         function b:AddImpulse(part,pos,dir,n)
             assert(part==-1 and mag(pos)==0 and n==240)
-            near(dir.x/dir.z,2.4/5.5)
+            near(dir.x,1) near(dir.y,0) near(dir.z,0)
             count=count+1
         end
         g:wait(.12)
@@ -1487,5 +1489,56 @@ check("0.3 fallback keeps the original central 240 impulse and cancels stale tar
         g:wait(.6)
         assert(count==(why=="fallback" and 1 or 0),why)
     end
+end)
+check("pure vertical, diagonal and downward contacts keep their exact XYZ direction at x9 and x10",function()
+    for _,gain in ipairs({9,10}) do
+        for _,delta in ipairs({v(0,0,.04),v(0,0,-.04),v(-.02,.04,-.03),v(.03,-.02,.04)}) do
+            local g,e,b=scene(nil,nil,true)
+            g.FedhoriaKCD.set("force",gain)
+            g:wait(.12)
+            local a=e.base
+            e.base=v(a.x+delta.x,a.y+delta.y,a.z+delta.z)
+            g:overlapBody()
+            g:wait(.02)
+            e.base=a -- reverse during the delay
+            g:wait(.17)
+            local u=assert(b.launches[1])
+            local speed=gain==10 and 6 or 5.25
+            for _,axis in ipairs({"x","y","z"}) do
+                near(u[axis],speed*delta[axis]/mag(delta))
+                if gain==9 then near(b.pushes[1].dir[axis],delta[axis]/mag(delta)) end
+            end
+        end
+    end
+end)
+check("two spheres rotating around a fixed midpoint project opposite 3D vectors",function()
+    local g,e,b=scene(nil,nil,true)
+    local other=g:npc(4)
+    other.dead=true
+    g:wait(.12)
+    e.axis=v(.08,math.sqrt(1-.08^2-.12^2),-.12)
+    e.base=v(-.08-.425*e.axis.x,.425-.425*e.axis.y,.2-.425*e.axis.z)
+    g.hits={{collider=b,partid0=0},{collider=other,partid0=11}}
+    g:wait(.2)
+    local a,d=assert(b.launches[1]),assert(other.launches[1])
+    local delta=v(e.axis.x,e.axis.y-1,e.axis.z)
+    for _,axis in ipairs({"x","y","z"}) do
+        near(a[axis],-d[axis])
+        near(d[axis],6*delta[axis]/mag(delta))
+    end
+end)
+check("the delayed impulse fallback follows the sphere even when hit.dir disagrees",function()
+    local g,e,b=scene(nil,nil,true)
+    g:wait(.12)
+    b.SetVelocity=nil
+    local dir
+    function b:AddImpulse(part,point,v,n) dir=v end
+    g.SinglePlayer.Client:OnHit({target=b,shooterId=e.id,pos=v(-.08,.39,.2),dir=v(0,0,1)})
+    e.base=v(-.08,.03,.16)
+    g:wait(.21)
+    assert(dir)
+    near(dir.x,0)
+    near(dir.y,.6)
+    near(dir.z,-.8)
 end)
 print(total.." tests passed")

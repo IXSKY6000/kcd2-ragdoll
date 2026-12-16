@@ -71,7 +71,6 @@ local function extraContacts(ctx,p,owner,centers,prev,dt,now,choices,visit)
                     local d,u=closest(a[i],b[i],h.point)
                     if d<best then
                         local v=mul(sub(b[i],a[i]),1/interval)
-                        if length(v)<.2 and h.dir then v=mul(unit(h.dir),1.2) end
                         if length(v)>=.2 then
                             best,index,velocity,point=d,i,v,mix(a[i],b[i],u)
                         end

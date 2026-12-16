@@ -252,8 +252,8 @@ def simulate(package, sign, mode, period, reach, width):
         shift=sign*(d.subtree_com[pelvis,1]-origin[1])
         print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m")
         assert len(launches)==1 and not impulses,(logs,launches,impulses)
-        assert np.allclose(launches[0],[0,2.4*sign,5.5]),launches
-        assert any("TEST 0.3" in msg for msg in logs),logs
+        assert np.allclose(launches[0],[0,6*sign,0]),launches
+        assert any("Vecteur 3D" in msg for msg in logs),logs
         assert any("Deplacement horizontal" in msg for msg in logs),logs
         assert shift>1.0,(shift,logs)
         return

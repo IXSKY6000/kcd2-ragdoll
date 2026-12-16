@@ -191,7 +191,7 @@ local function beforeHit(hit)
         local shooter=hit.shooterId or (type(hit.shooter)=="table" and hit.shooter.id)
         local pos=vector(hit.pos)
         if shooter and ctx.holders[shooter] and pos and dot(pos,pos)>0 then
-            ctx.hits[id]={at=nowSeconds(),owner=shooter,point=pos,dir=vector(hit.dir),part=hit.ipart}
+            ctx.hits[id]={at=nowSeconds(),owner=shooter,point=pos,part=hit.ipart}
         end
     end
     if active[id] then return end
@@ -329,7 +329,7 @@ local function advance(id,s,now)
         and not carrying(player or g_localActor) and bodyKind(e) then
         s.pass=s.pass or deathPass(ctx,e,now)
         if age>=.15 and s.pass and s.session==ctx.flights then
-            queueTest(ctx,e,s.pass,now)
+            queueProjection(ctx,e,s.pass,now)
             ctx.count=ctx.count+1
             s.pass=nil
         end
