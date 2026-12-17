@@ -42,8 +42,10 @@ end
 -- centre only over its actual displacement. A miss never authorizes a push.
 local function swept(ctx,owner,item,a,delta)
     ctx.probes=ctx.probes+1
-    local ok,hits=pcall(Physics.RayWorldIntersection,a,delta,1,ent_all or 287,owner,item)
-    local h=ok and type(hits)=="table" and hits[1]
+    local data={}
+    local ok,hits=pcall(Physics.RayWorldIntersection,a,delta,1,ent_all or 287,owner,item,data)
+    if not ok then return end
+    local h=type(hits)=="table" and hits[1] or data[1]
     if type(h)~="table" then return end
     local id=(type(h.entity)=="table" and h.entity.id) or h.entityId
     if not id then return end
@@ -73,12 +75,25 @@ local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
     ctx.cooldown[id]=now+(strong and .40 or .12)
     local lift=kind~="objet" and cfg.levee>0
     if body.AddImpulse or strong or lift then request(body,"AwakePhysics",1) end
-    local launched=strong and launch(ctx,body,c,now)
-    if lift then
-        if not strong then launched=liftBody(body) end
-        if launched then c.lift=cfg.levee end
+    local launched,pending
+    if strong and ctx.falls[id] and now<ctx.falls[id]+.15 then
+        -- Keep the local contact at the actual impact. Only defer translation.
+        queueProjection(ctx,body,c,now)
+        pending=true
+    elseif strong or lift then
+        launched=launch(ctx,body,c,now)
+        if launched and lift then c.lift=cfg.levee end
     end
-    local localPush=request(body,"AddImpulse",c.part,c.point,unit(c.velocity),magnitude)
+    local direction=unit(c.velocity)
+    if lift and direction.z<0 then
+        -- Keep the lateral impulse at the hit point without driving a
+        -- descending cut back into the floor or amplifying its XY force.
+        direction=vec(direction.x,direction.y,0)
+        magnitude=magnitude*length(direction)
+        direction=unit(direction)
+    end
+    local localPush=magnitude>1e-5 and request(body,"AddImpulse",c.part,c.point,direction,magnitude)
+    if pending then return "projection en attente" end
     if localPush or launched then
         ctx.pushes=ctx.pushes+1
         onContact(ctx,c,localPush and magnitude or 0,parts,now,isPlayer)
@@ -150,7 +165,7 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
     if valid and cfg.force>2 then
         extraContacts(ctx,p,owner,centers,prev,dt,now,choices,consider)
     else
-        p.recent=nil
+        p.recent,p.trail=nil,nil
     end
     -- One entry per body. A single contact patch may span several slots
     -- and generate many records, even on a stationary object.
@@ -159,6 +174,11 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
     for id,c in pairs(choices) do
         local body=System.GetEntity(id)
         local kind,mass=targetKind(body)
+        local hit=ctx.hits[id]
+        if ctx.falls[id] and hit and hit.owner==owner and hit.pass and hit.pass.speed>c.speed then
+            c=hit.pass
+            c.part=partNumber(hit.part) or -1
+        end
         if p.fist then
             c.fist=p.fist
             c.source=p.fist.." "..c.source

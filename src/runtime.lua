@@ -51,9 +51,9 @@ end
 local function onContact(context,c,magnitude,parts,t,isPlayer)
     local who=isPlayer and "joueur" or "PNJ"
     local sensor=c.fist or string.format("boule %d/%d",c.index+1,parts)
-    local info=string.format("Poussee %s | %s | x%g | %.2f Ns",who,sensor,cfg.force,magnitude)
+    local info=string.format("Poussee %s | %s | x%g | demande %.2f Ns",who,sensor,cfg.force,magnitude)
     if c.motion then info=info.." | "..c.motion end
-    if c.lift then info=info.." | levee +"..c.lift.." m/s" end
+    if c.lift then info=info.." | levee "..c.lift.." m/s" end
     local v,pos=c.velocity,c.point
     context.lastPush=string.format("%s | %s | partie %d | point=(%.3f,%.3f,%.3f) | v=(%.2f,%.2f,%.2f)",
         info,c.source,c.part,pos.x,pos.y,pos.z,v.x,v.y,v.z)
@@ -131,7 +131,7 @@ function mod.set(name,value,extra)
             cfg[name]=n
             if name=="force" then notice("Corps a corps x"..tostring(n)) end
             if name=="projectile" then notice("Projectiles x"..tostring(n)) end
-            if name=="levee" then notice(n==0 and "Levee desactivee" or "Levee +"..n.." m/s") end
+            if name=="levee" then notice(n==0 and "Levee desactivee" or "Levee "..n.." m/s") end
             log(name.."="..tostring(n))
             return
         end
@@ -210,12 +210,16 @@ local function observe(e,now,fresh,stage)
     local s={start=now,time=now,crossed=crossed,source=source,session=ctx.flights}
     active[id]=s
     ctx.falls[id],ctx.near[id]=now,true
+    if ctx.fire and not ctx.fire.id then
+        ctx.fire.heads=ctx.fire.heads or {}
+        ctx.fire.heads[id]=nonzero(optional(e.actor,"GetHeadPos"))
+    end
     stats.started=stats.started+1
     local before=profileOf(e.actor)
     local method,forced
     method,s.verify,forced=transition(e,before)
     if forced then rememberFall(e) end
-    if cfg.contact==1 and cfg.force==10 and not ctx.cooldown[id] and bodyKind(e) then
+    if cfg.contact==1 and cfg.force>2 and not ctx.cooldown[id] and bodyKind(e) then
         s.pass=deathPass(ctx,e,now)
     end
     local reason=crossed and "0 PV" or "IsDead"
@@ -238,11 +242,14 @@ local function beforeHit(hit,deadId)
     if not id or (pickup and pickup.id==id) then return end
     if cfg.contact==1 and (cfg.force>2 or cfg.projectile>0) then
         local shooter=validHandle(hit.shooterId) or (type(hit.shooter)=="table" and hit.shooter.id)
-        local pos=vector(hit.pos)
+        local pos=nonzero(hit.pos) or nonzero(hit.position) or nonzero(hit.hitPos)
         local ok,shot=pcall(recordShot,ctx,hero,hit,shooter,id,pos,nowSeconds(),deadId and "OnDamage" or "OnHit")
         if not ok then warn("tir",shot) end
-        if not shot and cfg.force>2 and shooter and ctx.holders[shooter] and pos and dot(pos,pos)>0 then
-            ctx.hits[id]={at=nowSeconds(),owner=shooter,point=pos,part=hit.ipart}
+        if not shot and cfg.force>2 and shooter and ctx.holders[shooter] and pos then
+            local h={at=nowSeconds(),owner=shooter,point=pos,part=hit.ipart}
+            ctx.hits[id]=h
+            local body=System.GetEntity(id)
+            if body and body.id==id then h.pass=deathPass(ctx,body,h.at) end
         end
     end
     if deadId or active[id] then return end
@@ -425,7 +432,7 @@ local function advance(id,s,now)
     end
     -- Prefer a precise contact, but keep the last moving sphere when the
     -- engine drops the collider between the hit and the new physics profile.
-    if cfg.contact==1 and cfg.force==10 and not ctx.cooldown[id] and age<=.25
+    if cfg.contact==1 and cfg.force>2 and not ctx.cooldown[id] and age<=.25
         and not carrying(player or g_localActor) and bodyKind(e) then
         s.pass=s.pass or deathPass(ctx,e,now)
         if age>=.15 and s.pass and s.session==ctx.flights then

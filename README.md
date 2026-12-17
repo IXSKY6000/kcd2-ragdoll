@@ -1,25 +1,30 @@
-# Fedhoria KCD · NECTARINE 0.24.0 pour Kingdom Come: Deliverance II sur PC
+# Fedhoria KCD · FRAMBOISE 0.25.0 pour Kingdom Come: Deliverance II sur PC
 
-**[Télécharger NECTARINE Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/nectarine-0.24.0/downloads/0.24.0/standard/fedhoria_kcd.zip)**
+**[Télécharger FRAMBOISE Standard](https://raw.githubusercontent.com/IXSKY6000/kcd2-ragdoll/framboise-0.25.0/downloads/0.25.0/standard/fedhoria_kcd.zip)**
 
-### Soulever légèrement les ragdolls
+### Vérifier les coups à la tête, les coups de taille et les tirs
 
-La levée est **désactivée par défaut**. Tape `fed_set levee 1` pour essayer une légère poussée vers le haut à chaque contact valide au corps à corps. Le réglage est le même pour les poings et les objets tenus, quel que soit le multiplicateur de force. Le corps à corps reste à ×5 et les projectiles à ×2.
+**La levée est active à 3 m/s par défaut.** Le corps à corps reste à ×5 et les tirs du joueur à ×2. Au premier lancement, tape `fed_status` pour vérifier ces trois réglages.
+
+Sur un coup fatal à ×5, le mod conserve le mouvement de la sphère au point de contact et attend environ 150 ms après la chute avant de pousser le corps entier. Si le jeu indique encore un profil animé, il peut attendre jusqu’à 300 ms. Le mod garde jusqu’à 180 ms de mouvement de l’arme pour retrouver le passage près du point touché quand la lame s’arrête ou repart en arrière. Un coup sur un corps déjà au sol reste immédiat à ×5.
+
+Après la demande, le mod vérifie séparément le mouvement dans la direction du coup et la montée du corps. Une chute ou une glissade sur le côté ne suffit plus à valider la poussée horizontale. Si le moteur ignore la vitesse, le mod tente de rétablir les composantes manquantes, au maximum deux fois, dans les 320 ms suivant la demande.
 
 | Commande | Effet |
 | --- | --- |
-| `fed_set levee 0` | Désactive la levée |
-| `fed_set levee 0.5` | Ajoute 0,5 m/s vers le haut |
-| `fed_set levee 1` | Ajoute 1 m/s vers le haut |
-| `fed_status` | Affiche le réglage actuel |
+| `fed_set levee 3` | Rétablit la levée de FRAMBOISE pour les armes, les poings et les tirs |
+| `fed_set levee 1` | Demande au moins 1 m/s vers le haut |
+| `fed_set levee 0` | Conserve le vecteur d’origine, y compris vers le bas |
+| `fed_os` | Écrit la dernière demande et les mesures dans la console et le journal |
+| `fed_tir` | Affiche le diagnostic du dernier tir |
 
-La valeur va de 0 à 3 m/s et accepte les décimales. Le mod ajoute la vitesse verticale une seule fois par contact, en conservant la poussée horizontale. Un coup descendant peut donc rester descendant. Le changement prend effet au prochain contact. Les projectiles et les objets mobiles du mode TOUT sont exclus. `fed_set force 0` coupe aussi la levée.
+La levée accepte les décimales de 0 à 3 m/s. Quand elle est active, le mod conserve les composantes horizontales et impose un minimum à la vitesse verticale. Un coup déjà plus rapide vers le haut garde sa vitesse. Le réglage change au contact suivant. Les objets mobiles du mode TOUT restent exclus de la levée.
 
-Sur un mannequin au sol, avec une poussée horizontale à ×5 et `levee 1`, le centre de masse est monté d’environ 6 à 7 cm en simulation. Le résultat dans KCD II dépend du terrain et de la pose du corps.
+Sur un mannequin simulé au sol, les réglages par défaut ont donné environ 47 cm de montée sur un coup horizontal et 46 cm sur un tir horizontal. Ce sont des mesures de simulation. Le résultat dans KCD II dépend du moteur, du terrain et de la pose du corps.
 
 ### Tester les tirs
 
-1. Vérifie le message **Fedhoria NECTARINE 0.24.0 Standard** et garde une sauvegarde d’avant le test. La commande `fed_kit` ajoute **1 arc et 20 flèches, 1 canon à main et 10 balles, 1 arbalète et 20 carreaux**. Aucun équipement ne change automatiquement. Répéter la commande pendant le test ne donne aucun doublon.
+1. Vérifie le message **Fedhoria FRAMBOISE 0.25.0 Standard** et garde une sauvegarde d’avant le test. La commande `fed_kit` ajoute **1 arc et 20 flèches, 1 canon à main et 10 balles, 1 arbalète et 20 carreaux**. Aucun équipement ne change automatiquement. Répéter la commande pendant le test ne donne aucun doublon.
 2. Le message `Tir x2` avec la mention `corps entier` indique une demande de poussée globale. Après 1,25 s, `Tir | Deplacement horizontal` affiche la distance horizontale mesurée quand le moteur fournit la position du corps. Tape `fed_tir` pour retrouver le dernier diagnostic dans la console.
 3. **Avant de recharger une sauvegarde ou de quitter**, déséquipe le matériel et tape `fed_retire`. Le mod suit les identifiants des objets dans l’inventaire du joueur pendant la partie en cours. Un chargement efface le suivi pour éviter tout retrait dans une autre sauvegarde. Les objets déplacés hors de l’inventaire ou dont l’identifiant change peuvent rester en jeu.
 
@@ -27,16 +32,16 @@ Le kit demande les munitions à 97 % d’état pour favoriser des piles séparé
 
 ### Régler uniquement les projectiles
 
-**Les tirs du joueur démarrent à ×2 et le corps à corps reste à ×5.** L’arc, l’arbalète et le canon à main demandent la même poussée globale de 2,4 m/s à ×2. Le mod transmet une vitesse commune au corps entier sans ajouter de rotation au point touché. Le jeu peut conserver sa propre réaction locale.
+**Les tirs du joueur démarrent à ×2 et le corps à corps reste à ×5.** L’arc, l’arbalète et le canon à main demandent une vitesse de 2,4 m/s dans la direction du tir à ×2, avant application de la levée. Le mod transmet une vitesse commune au corps entier sans ajouter de rotation au point touché. Le jeu peut conserver sa propre réaction locale.
 
 Si le squelette est lisible, le mod compare le déplacement du haut du corps et des jambes dans la direction de la poussée. Si une seule des deux zones suit, il tente une correction limitée sur les parties restées en arrière. La commande `fed_tir` indique alors `repartition` et le nombre de zones concernées.
 
-Sur un mannequin simulé et un sol plat, une poussée horizontale à ×2 a produit environ 35 cm de déplacement au sol et 1,8 m en début de chute. Dans KCD II, la pente, les obstacles, la direction et les frottements modifient la distance.
+Sur un mannequin simulé et un sol plat, un tir horizontal à ×2 avec la levée à 3 m/s a produit environ 1,5 m de déplacement au sol et 3,1 m en début de chute. Dans KCD II, la pente, les obstacles, la direction et les frottements modifient la distance.
 
 | Commande | Effet |
 | --- | --- |
-| `fed_set projectile 2` | Rétablit la poussée légère de NECTARINE |
-| `fed_set projectile 1` | Divise par deux la vitesse par défaut |
+| `fed_set projectile 2` | Rétablit la poussée légère de FRAMBOISE |
+| `fed_set projectile 1` | Divise par deux la vitesse de base du tir, avec la même levée |
 | `fed_set projectile 10` | Rétablit la puissance de test de BANANE |
 | `fed_set projectile 0` | Coupe la projection des tirs |
 | `fed_tir` | Affiche le dernier diagnostic de tir et écrit le réglage et le type reconnu dans la console |
@@ -48,7 +53,7 @@ Le réglage accepte les décimales de 0 à 20. Un changement annule les projecti
 | --- | --- |
 | `direction jeu` | Il conserve la direction 3D transmise par le jeu et lui donne une longueur de 1 avant de la multiplier par la vitesse demandée. |
 | `2 points` | Il soustrait la position du joueur à celle de l’impact puis normalise le résultat. Si le point manque aussi, `corps estime` indique qu’il utilise la position du corps. |
-| `OnShoot estime` ou `munition estimee` | En l’absence d’impact transmis, le mod recoupe le départ du tir et la ligne de visée avec une chute récente. Après un événement `OnShoot`, une intersection directe peut aussi désigner un corps déjà au sol. |
+| `OnShoot estime` ou `munition estimee` | En l’absence d’impact transmis, le mod recoupe le départ du tir et la ligne de visée avec une chute récente. Il vérifie aussi la position de la tête quand le centre du corps est hors de la ligne de visée. Après un événement `OnShoot`, une intersection directe peut aussi désigner un corps déjà au sol. |
 | `Depart ... aucun impact confirme` | Le mod a repéré le départ sans parvenir à le relier à un corps. |
 | `Aucun tir detecte` | Aucun signal de tir exploitable n’a été reçu depuis la dernière initialisation. |
 
@@ -58,7 +63,7 @@ Les estimations sont moins précises, notamment quand plusieurs PNJ tombent ense
 
 ### Réglages conservés
 
-**Le corps à corps reste réglé sur ×5.** Les messages de diagnostic et les boules restent visibles. Tape `fed_set force 10` pour retrouver la projection maximale de RAISIN et `fed_set force 5` pour revenir au réglage de NECTARINE.
+**Le corps à corps reste réglé sur ×5.** Les messages de diagnostic et les boules restent visibles. Tape `fed_set force 10` pour retrouver la projection maximale de RAISIN et `fed_set force 5` pour revenir au réglage de FRAMBOISE.
 
 **À mains nues**, lève les poings. Chaque main porte une boule passive de 6,5 cm de rayon, centrée sur les articulations des doigts ou sur la main si la position des doigts est indisponible. Le mod reconnaît la garde grâce à la hauteur des mains par rapport aux hanches ou à l’état de combat. Il garde brièvement le suivi pendant un geste descendant. La direction de chaque poussée vient du déplacement 3D de la boule en contact.
 
@@ -68,7 +73,7 @@ Les estimations sont moins précises, notamment quand plusieurs PNJ tombent ense
 
 ### Vérifier la chute
 
-1. Vérifie le message **Fedhoria NECTARINE 0.24.0 Standard**. Pour isoler la chute, tape `fed_set force 0` et `fed_set projectile 0` avant un nouvel essai. Les sphères restent visibles.
+1. Vérifie le message **Fedhoria FRAMBOISE 0.25.0 Standard**. Pour isoler la chute, tape `fed_set force 0` et `fed_set projectile 0` avant un nouvel essai. Les sphères restent visibles.
 2. Surveille le message de chute. `0 PV` signale le passage à zéro. `IsDead` indique que le jeu a déclaré le PNJ mort. Le message `ragdoll confirme` signifie que le jeu a renvoyé ce profil après la demande. `ragdoll natif` indique que le profil était déjà actif. Avec `ragdoll demande`, vérifie le second message `profil ...` environ 0,2 seconde après la chute.
 3. Rétablis la projection avec `fed_set force 5` et `fed_set projectile 2`. Une rotation peut aussi venir de la physique du jeu ou de l'impulsion d'une sphère. Le profil seul ne prouve pas qu'aucune image d'animation n'est passée avant la détection.
 
@@ -78,7 +83,7 @@ Les estimations sont moins précises, notamment quand plusieurs PNJ tombent ense
 | `fed_set mort 1` | Interruption de la réaction comme dans COCO, à essayer si le portage pose problème |
 | `fed_set mort 0` | Réactions de mort du jeu |
 
-Les sphères suivent les poings ou l’objet tenu et traversent les corps sans bloquer le mouvement. À ×10, chaque contact validé déclenche une seule projection du corps entier.
+Les sphères suivent les poings ou l’objet tenu et traversent les corps sans bloquer le mouvement. À ×10, la projection agit uniquement sur le corps entier.
 
 ### Régler la poussée au corps à corps
 
@@ -117,10 +122,10 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 
 ## Vérifier une poussée
 
-1. Vérifie le message **Fedhoria NECTARINE 0.24.0 Standard** et tape `fed_status` pour voir la force active.
+1. Vérifie le message **Fedhoria FRAMBOISE 0.25.0 Standard** et tape `fed_status` pour voir la force active.
 2. À mains nues, tape `fed_os` en garde. La console indique `poing droit` et `poing gauche`. Un contact peut afficher `Poussee joueur | poing droit | x5`. Les messages indiquent les demandes envoyées au moteur.
-3. À ×10, `Vecteur 3D` donne les composantes X, Y et Z de la vitesse demandée, en m/s. Le mod mémorise le vecteur au contact pour appliquer la projection après 150 ms. La vitesse de base demandée est de 6 m/s dans la direction de la boule, avant la levée facultative.
-4. Le message `Deplacement horizontal` indique la distance mesurée sur le plan horizontal et `dz` la variation de hauteur.
+3. Sur un coup fatal à ×5 ou un contact à ×10, `Vecteur 3D` donne les composantes X, Y et Z de la vitesse demandée, en m/s. À ×10, le mod demande 6 m/s dans la direction de la boule avant application de la levée.
+4. Environ 1,25 s plus tard, `Deplacement horizontal` indique la distance horizontale entre le départ et l’arrivée et `dz` la variation finale de hauteur. `avance` donne la plus grande distance mesurée dans le sens horizontal du coup. `pic` indique la hauteur maximale observée au-dessus du départ. Le journal signale les nouvelles tentatives par `Relais projection XY`, `Z` ou `XYZ`.
 
 ### Comment la poussée est calculée
 
@@ -128,7 +133,7 @@ Pour désinstaller, ferme le jeu, retire le dossier et enlève son identifiant d
 - La vitesse de chaque centre est la différence de ses positions dans le monde divisée par le temps écoulé. La rotation compte, même quand le milieu de l’objet ne bouge pas.
 - `CheckCollisions` fournit les identifiants des deux parties et le centre du contact. Le mod vérifie que le point correspond à la sphère. Si seul son numéro est disponible, il utilise son centre. Pour les mouvements rapides ou les données incomplètes, un rayon sur le trajet du centre peut repérer une intersection entre deux mesures. Un contact sans position exploitable ne produit aucune poussée.
 - Au-dessus de 2, le mod vérifie aussi les coups du porteur signalés par le jeu près du trajet d’une sphère. En dernier recours, il compare ce trajet à des zones approximatives autour des articulations. Ces zones peuvent déclencher une poussée légèrement avant le contact visuel.
-- Entre 0 et 2, la poussée locale est plafonnée à 35 N·s. Entre 2 et 10 exclus, la projection progressive et la poussée locale plafonnée à 12 N·s suivent le même vecteur 3D. Les objets mobiles du mode TOUT conservent uniquement la poussée locale de LITCHI.
+- Entre 0 et 2, la poussée locale est plafonnée à 35 N·s. Entre 2 et 10 exclus, la projection progressive et la poussée locale plafonnée à 12 N·s partent du même vecteur 3D. Si la levée est active, une impulsion locale descendante garde uniquement sa composante horizontale. Les objets mobiles du mode TOUT conservent uniquement la poussée locale de LITCHI.
 - À 10, seule la projection du corps entier est demandée sur les ragdolls. Au corps à corps, le mod utilise la trajectoire de la sphère, même lorsque le jeu indique une autre direction pour le coup. Les collisions avec le sol ou le décor peuvent ensuite modifier le mouvement.
 
 ### Chute, portage et autres réglages
@@ -148,7 +153,7 @@ Sur une nouvelle mort, le script tente de terminer la réaction en cours. Si le 
 | `pnj` | 1 | 0 limite le suivi au joueur |
 | `mort` | 2 | 2 pour le passage direct, 1 pour COCO, 0 pour les réactions du jeu |
 | `force` | 5 | Corps à corps de 0 à 10, projection au-dessus de 2 |
-| `levee` | 0 | Vitesse verticale ajoutée par contact au corps à corps, de 0 à 3 m/s |
+| `levee` | 3 | Vitesse verticale minimale au corps à corps et à distance, 0 désactive la levée |
 | `projectile` | 2 | Tirs du joueur de 0 à 20 |
 | `visible` | 1 | 0 masque les capteurs sans interrompre les mesures |
 | `tout` | 0 | 1 étend le test aux objets mobiles |
@@ -166,9 +171,9 @@ python3 tests/run.py lua5.1
 python3 tests/dynamics.py
 ```
 
-Les ZIP pour « Extraire tout » se trouvent dans `dist/0.24.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 113 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
+Les ZIP pour « Extraire tout » se trouvent dans `dist/0.25.0/`. Les archives qui incluent déjà le dossier du mod se trouvent dans `dist/`. Les 123 tests de chaque édition exécutent le Lua des archives avec des fonctions du jeu simulées. L’édition TEST historique désactive globalement certaines réactions, y compris aux coups non mortels. Utilise Standard pour vérifier le passage à zéro PV et les poussées.
 
-Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8, le test facultatif `tests/dynamics.py` exécute 136 simulations sur mannequin articulé et caisse mobile. Les capteurs ont des masques physiques nuls. Le simulateur applique les impulsions locales et les vitesses d’ensemble demandées par le Lua du ZIP Standard. Il mesure le déplacement horizontal du centre de masse du mannequin, au sol ou en début de chute. Les essais couvrent les deux côtés, deux tailles, plusieurs vitesses, deux fréquences, le multiplicateur, les passages sans contact et le mode TOUT. Seize cas vérifient la montée et la retombée du mannequin avec la levée activée. Vingt-quatre cas comparent les trois types de tirs à ×2 et ×10, en début de chute et au sol, avec la direction native ou celle calculée à partir de deux points. Ces essais vérifient que le bassin, le torse, les deux jambes et les bras du mannequin démarrent dans la même direction. Ils ne valident pas les fonctions de KCD II en jeu.
+Avec NumPy, MuJoCo 3.3.7 et Lupa 2.8, le test facultatif `tests/dynamics.py` exécute 156 simulations sur mannequin articulé et caisse mobile. Les capteurs ont des masques physiques nuls. Le simulateur applique les impulsions locales et les vitesses d’ensemble demandées par le Lua du ZIP Standard. Il mesure le déplacement horizontal du centre de masse du mannequin, au sol ou en début de chute. Les essais couvrent les deux côtés, deux tailles, plusieurs vitesses, deux fréquences, le multiplicateur, les passages sans contact et le mode TOUT. Vingt-quatre cas de corps à corps vérifient la montée et la retombée du mannequin avec la levée activée. Trente-six cas comparent les trois types de tirs à ×2 et ×10, en début de chute et au sol, avec la direction native ou celle calculée à partir de deux points. Ces essais vérifient que le bassin, le torse, les deux jambes et les bras du mannequin démarrent dans la même direction. Ils ne valident pas les fonctions de KCD II en jeu.
 
 ## Crédits et références
 

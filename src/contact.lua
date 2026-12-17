@@ -38,7 +38,7 @@ local function track(ctx,state,seg,owner,now,onContact,isPlayer,mode)
     local centers=follow(p,e,seg)
     local label="suivi temporaire"
     if seg.passive then
-        p.centers,p.latched,p.recent=nil,{},nil
+        p.centers,p.latched,p.recent,p.trail=nil,{},nil,nil
     else
         label=sense(ctx,p,e,owner,state.worldId,centers,now,onContact,isPlayer)
         p.centers=centers

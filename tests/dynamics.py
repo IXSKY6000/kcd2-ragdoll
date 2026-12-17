@@ -71,8 +71,8 @@ def model(proxy="", crate=False):
 def simulate(package, sign, mode, period, reach, width):
     # Let the target settle before introducing the moving object.
     crate=mode in ("crate","all")
-    lift=1 if mode in ("lift5","lift10") else 0
-    default=mode in ("ground5","fresh5","lift5")
+    lift=3 if mode=="default" else int(mode in ("lift5","lift10"))
+    default=mode in ("ground5","fresh5","lift5","default")
     strong=default or mode in ("launch","fresh","lift10")
     fresh=mode in ("fresh","fresh5")
     m=model(crate=crate)
@@ -136,7 +136,7 @@ def simulate(package, sign, mode, period, reach, width):
     g.report=logs.append
     lua.execute(Path(__file__).with_name("engine.lua").read_text())(g)
     lua.execute(code)
-    if lift:
+    if mode!="default":
         g.FedhoriaKCD.set("levee",lift)
     if not default:
         g.FedhoriaKCD.set("force",10 if strong else 1)
@@ -260,6 +260,8 @@ def simulate(package, sign, mode, period, reach, width):
         extra=""
         if lift:
             assert max(heights)>.02 and heights[-1]<max(heights)-.02, (max(heights), heights[-1])
+            if lift==3:
+                assert .3 < max(heights) < .7, max(heights)
             extra=f" rise={max(heights):.3f}m"
         print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m{extra}")
         assert len(launches)==1,(logs,launches,impulses)
@@ -283,7 +285,7 @@ def simulate(package, sign, mode, period, reach, width):
         assert d.body("pelvis").xpos[2]<.20
     assert not np.any(d.xfrc_applied) and not np.any(d.qfrc_applied)
 
-def simulate_shot(package, kind, fresh, fallback, power):
+def simulate_shot(package, kind, fresh, fallback, power, lift=0):
     """Drive the packaged OnHit and followLaunch using a free articulated body."""
     with zipfile.ZipFile(package) as outer:
         pak = outer.read("Data/fedhoria_kcd.pak")
@@ -333,6 +335,8 @@ def simulate_shot(package, kind, fresh, fallback, power):
             LogAlways=function(line) report(line) end}
     """)
     lua.execute(code)
+    if not lift:
+        g.FedhoriaKCD.set("levee", 0)
     if power != 2:
         g.FedhoriaKCD.set("projectile", power)
     lua.execute("""
@@ -342,6 +346,7 @@ def simulate_shot(package, kind, fresh, fallback, power):
     """)
     start = d.subtree_com[pelvis, 1]
     movement = None
+    heights = []
     for step in range(160):
         g.time = step * .016
         g.com = vector(d.subtree_com[pelvis])
@@ -349,19 +354,25 @@ def simulate_shot(package, kind, fresh, fallback, power):
         g.callback()
         sample = launches and movement is None
         if sample:
+            initial_z = d.subtree_com[pelvis, 2]
             before = [d.body(name).xpos[1] for name in names.values()]
         mj.mj_step(m, d, nstep=8)
+        if launches:
+            heights.append(d.subtree_com[pelvis, 2] - initial_z)
         if sample:
             movement = np.array([d.body(name).xpos[1] for name in names.values()]) - before
     shift = d.subtree_com[pelvis, 1] - start
-    assert len(launches) == 1 and np.allclose(launches[0], [0, 1.2*power, 0]), (launches, logs)
+    assert len(launches) == 1 and np.allclose(launches[0], [0, 1.2*power, lift]), (launches, logs)
     assert any("Tir | Deplacement horizontal" in entry for entry in logs), logs
     assert np.min(movement) > 0, (movement, logs)
-    if power == 2:
+    if lift:
+        assert .3 < max(heights) < .7 and heights[-1] < .1, (max(heights), heights[-1], logs)
+        assert .5 < shift < 4, (shift, logs)
+    elif power == 2:
         assert .05 < shift < 2.5, (shift, logs)
     else:
         assert 8 < shift < 13, (shift, logs)
-    print(f"projectile {kind} x{power} fresh={fresh} fallback={fallback} COM shift={shift:.3f}m")
+    print(f"projectile {kind} x{power} fresh={fresh} fallback={fallback} COM shift={shift:.3f}m lift={lift} rise={max(heights):.3f}m")
 
 if __name__=="__main__":
     root=Path(__file__).resolve().parents[1]
@@ -374,8 +385,9 @@ if __name__=="__main__":
             for fallback in (False, True):
                 for power in (2, 10):
                     simulate_shot(package, kind, fresh, fallback, power)
+                simulate_shot(package, kind, fresh, fallback, 2, lift=3)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5","lift5","lift10"):
+            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5","lift5","lift10","default"):
                 for reach,width in [(.85,.09),(.686,.06)]:
                     simulate(package,sign,mode,period,reach,width)

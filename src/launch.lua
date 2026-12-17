@@ -14,16 +14,17 @@ local function bodyKind(e)
     if hp and hp<=0 then return "0 PV" end
 end
 
--- Scale all three components by the same positive factor. At x10
--- retain the old launch speed (~6 m/s) along the measured sphere path.
+-- Preserve stronger upward attacks and the measured horizontal components.
+-- Zero disables the floor completely, including on downward swings.
+local function withLift(v,lift)
+    if lift>0 then v.z=math.max(v.z,lift) end
+    return v
+end
+
 local function launchVelocity(c)
     local gain=(cfg.force-2)/8
     if cfg.force<10 then gain=gain*clamp(c.speed/1.2,.15,1) end
-    local v=mul(unit(c.velocity),6*gain)
-    -- World Z only, after normalizing and scaling the measured motion.
-    -- Freeze the extra speed with the contact, including delayed launches.
-    v.z=v.z+cfg.levee
-    return v
+    return withLift(mul(unit(c.velocity),6*gain),cfg.levee)
 end
 
 local function centerImpulse(body,v)
@@ -33,36 +34,58 @@ local function centerImpulse(body,v)
     return request(body,"AddImpulse",-1,zero,unit(v),mass*length(v))
 end
 
--- Local-only melee (up to x2) has no launch vector to adjust. Keep
--- existing drift and apply the vertical change before the local impulse.
-local function liftBody(body)
-    local current=vector(optional(body,"GetVelocity"))
-    local up=vec(0,0,cfg.levee)
-    if current then
-        local v=add(current,up)
-        if request(body,"SetVelocity",v) or request(body,"SetVelocityEx",v,zero) then return true end
+-- Capture before calling the physics binding. World positions may stay
+-- fixed on an articulated character even while its pelvis is moving.
+local function beginMotion(body,s,now)
+    s.at=now
+    s.origin=vector(optional(body,"GetCenterOfMassPos"))
+    s.field=s.origin and "GetCenterOfMassPos" or "GetWorldPos"
+    s.origin=s.origin or vector(optional(body,s.field))
+    if s.field=="GetWorldPos" then
+        for _,name in ipairs({"Hips","Bip01 Pelvis","Pelvis"}) do
+            local p=vector(optional(body,"GetBonePos",name))
+            if p and length(p)>1e-5 then
+                s.hip,s.hipOrigin=name,p
+                break
+            end
+        end
     end
-    return centerImpulse(body,up)
+    local xy=vec(s.v.x,s.v.y,0)
+    s.speed=length(xy)
+    s.axis=unit(xy)
+    s.forward=s.speed<.01
+    s.vertical=math.abs(s.v.z)<.01
+    s.peak,s.advance=0,0
 end
 
-local function propel(body,v,stage)
-    if stage==1 and request(body,"SetVelocity",v) then return "SetVelocity" end
-    if stage<=2 and request(body,"SetVelocityEx",v,zero) then return "SetVelocityEx" end
-    if stage==2 and request(body,"SetVelocity",v) then return "SetVelocity" end
+local function propel(body,v)
+    if request(body,"SetVelocity",v) then return "SetVelocity" end
+    if request(body,"SetVelocityEx",v,zero) then return "SetVelocityEx" end
     if centerImpulse(body,v) then return "impulsion centrale" end
 end
 
 local function launch(ctx,body,c,now)
-    local v=launchVelocity(c)
-    if cfg.levee>0 and length(v)<=1e-5 then return end
-    local pos=vector(optional(body,"GetCenterOfMassPos"))
-    local field=pos and "GetCenterOfMassPos" or "GetWorldPos"
-    pos=pos or vector(optional(body,field))
-    local method=propel(body,v,1)
+    local low=cfg.force<=2
+    local v=low and vec(0,0,cfg.levee) or launchVelocity(c)
+    local s={v=v,class=body.class,force=cfg.force,lift=cfg.levee}
+    beginMotion(body,s,now)
+    local method
+    if low then
+        -- Local-only gains keep the body's lateral drift.
+        local current=vector(optional(body,"GetVelocity"))
+        if current then
+            local target=withLift(current,cfg.levee)
+            if request(body,"SetVelocity",target) then method="SetVelocity"
+            elseif request(body,"SetVelocityEx",target,zero) then method="SetVelocityEx" end
+        end
+        if not method and centerImpulse(body,v) then method="impulsion centrale" end
+    else
+        method=propel(body,v)
+    end
     if not method then return end
     c.motion=string.format("%s %.1f m/s",method,length(v))
-    ctx.flights[body.id]={at=now,v=v,origin=pos,field=field,class=body.class,
-        force=cfg.force,stage=method=="impulsion centrale" and 3 or 1}
+    s.stage=method=="impulsion centrale" and 3 or 1
+    ctx.flights[body.id]=s
     return true
 end
 
@@ -99,14 +122,14 @@ end
 
 -- If only some joints responded, spend just the stalled joints' share.
 -- No point argument means no additional lever arm on the selected part.
-local function spreadShot(body,s,stalled)
+local function spreadShot(body,s,stalled,v)
     local mass=optional(body,"GetMass")
     if type(mass)~="number" or not (mass>=25 and mass<=150) then mass=80 end
-    local budget=mass*length(s.v)/s.rig.weight
+    local budget=mass*length(v)/s.rig.weight
     local count=0
     for _,joint in ipairs(s.rig) do
         if not stalled or joint.stalled then
-            if request(body,"AddImpulse",joint.id,zero,unit(s.v),math.min(35,budget*joint.weight)) then
+            if request(body,"AddImpulse",joint.id,zero,unit(v),math.min(35,budget*joint.weight)) then
                 count=count+1
             end
         end
@@ -116,7 +139,7 @@ end
 
 local function partialShot(body,s,axis)
     local upper,lower=0,0
-    local threshold=math.min(.045,length(s.v)*.02)
+    local threshold=math.min(.045,dot(s.v,axis)*.02)
     for _,joint in ipairs(s.rig) do
         local point=vector(optional(body,"GetBonePos",joint.name))
         local progress=point and dot(sub(point,joint.pos),axis)
@@ -127,16 +150,20 @@ local function partialShot(body,s,axis)
     return (upper>=threshold and lower<threshold) or (lower>=threshold and upper<threshold)
 end
 
-local function pushShot(body,s,stage)
+local function pushShot(body,s)
+    local v=s.v
     -- Set a single translation for the entire articulated entity, with
     -- no spin around the impact point. Keep melee's launch path separate.
-    if stage==1 and request(body,"SetVelocityEx",s.v,zero) then return "SetVelocityEx" end
-    if stage<=2 and request(body,"SetVelocity",s.v) then return "SetVelocity" end
-    if s.rig then return spreadShot(body,s,false) end
-    if centerImpulse(body,s.v) then return "impulsion centrale" end
+    if request(body,"SetVelocityEx",v,zero) then return "SetVelocityEx" end
+    if request(body,"SetVelocity",v) then return "SetVelocity" end
+    if s.rig then
+        local method=spreadShot(body,s,false,v)
+        if method then return method end
+    end
+    if centerImpulse(body,v) then return "impulsion centrale" end
 end
 
--- Freeze the contact vector before the 0.3 delay. The holder may
+-- Keep the original x10 fallback from version 0.3. The holder may
 -- reverse direction, stop or disappear before the ragdoll is ready.
 local function project(body,v,lift)
     if request(body,"SetVelocity",v) then return "SetVelocity" end
@@ -151,99 +178,143 @@ local function queueProjection(ctx,body,c,now)
     local start=ctx.falls[body.id] or now
     -- A shot uses a unit direction, never the incoming speed or range.
     local power=c.shot and cfg.projectile or cfg.force
-    local velocity=c.shot and mul(c.direction,1.2*power) or launchVelocity(c)
+    local velocity=c.shot and withLift(mul(c.direction,1.2*power),cfg.levee) or launchVelocity(c)
     ctx.flights[body.id]={at=now,due=start+.15,v=velocity,
-        class=body.class,force=power,lift=c.shot and 0 or cfg.levee,index=c.index,shot=c.shot,estimated=c.estimated,source=c.source,stage=3}
+        class=body.class,force=power,lift=cfg.levee,index=c.index,shot=c.shot,estimated=c.estimated,source=c.source,stage=3}
     ctx.cooldown[body.id]=now+.55
 end
 
--- Some bindings return nil even if physics was not ready. Check actual
--- movement over several ticks before a bounded fallback, never stack launches.
+-- A fall, spin or sideways slide cannot validate a forward push. Track
+-- each requested component separately, including when lift is disabled.
+local function measureMotion(body,s,age)
+    local pos=s.origin and vector(optional(body,s.field))
+    local delta=pos and sub(pos,s.origin)
+    local current=vector(optional(body,"GetVelocity"))
+    local function sample(d)
+        if not d or length(d)>30 then return end
+        s.measurable=true
+        s.peak=math.max(s.peak,d.z)
+        s.advance=math.max(s.advance,dot(d,s.axis))
+        if s.advance>math.min(.10,s.speed*.05) then s.forward=true end
+        local z=math.abs(s.v.z)
+        if d.z*s.v.z>z*math.min(.06,z*z*.025) then s.vertical=true end
+    end
+    sample(delta)
+    if s.hip then
+        local hip=vector(optional(body,"GetBonePos",s.hip))
+        if hip and length(hip)>1e-5 then sample(sub(hip,s.hipOrigin)) end
+    end
+    -- Wait past the first frames: a binding can echo the requested speed
+    -- before a profile switch clears it.
+    if age>=.10 and current then
+        if dot(current,s.axis)>s.speed*.25 then s.forward=true end
+        if current.z*s.v.z>s.v.z*s.v.z*.25 then s.vertical=true end
+    end
+    return delta,current
+end
+
+local function retryMotion(body,s,current)
+    -- Replace only the component that failed. In particular, never
+    -- restart the upward arc if only the horizontal push was lost.
+    local missing=vec(s.forward and 0 or s.v.x,s.forward and 0 or s.v.y,s.vertical and 0 or s.v.z)
+    request(body,"AwakePhysics",1)
+    if s.stage==1 and current then
+        s.stage=2
+        local v=vec(s.forward and current.x or s.v.x,s.forward and current.y or s.v.y,
+                    s.vertical and current.z or s.v.z)
+        if s.shot then
+            if request(body,"SetVelocity",v) then return "SetVelocity" end
+        elseif request(body,"SetVelocityEx",v,zero) then return "SetVelocityEx"
+        elseif request(body,"SetVelocity",v) then return "SetVelocity" end
+    end
+    s.stage=3
+    if s.shot and s.rig and not s.spread then
+        local method=spreadShot(body,s,false,missing)
+        if method then return method end
+    end
+    if centerImpulse(body,missing) then return "impulsion centrale" end
+end
+
 local function followLaunch(ctx,id,s,now)
     local age=now-s.at
     local power=s.shot and cfg.projectile or cfg.force
     if age<0 or age>1.8 or power~=s.force then return false end
-    if not s.due and s.stage==3 and age<1.25 then return true end
+    if not s.due and age>.65 and age<1.25 then return true end
     local body=System.GetEntity(id)
     if not body or body.id~=id or body.class~=s.class or not bodyKind(body) then return false end
     if s.due then
         if age>.35 then return false end
         if now<s.due then return true end
+        if age<.30 and profileOf(body.actor)=="alive" then return true end
         s.due=nil
-        s.at=now
-        s.origin=vector(optional(body,"GetCenterOfMassPos"))
-        s.field=s.origin and "GetCenterOfMassPos" or "GetWorldPos"
-        s.origin=s.origin or vector(optional(body,s.field))
         request(body,"AwakePhysics",1)
+        beginMotion(body,s,now)
         local method
         if s.shot then
             s.rig=shotRig(body)
-            method=pushShot(body,s,1) or "indisponible"
-            -- Only retry if the launch failed to move the body along the
-            -- requested axis. Falling under gravity alone is not success.
-            if method=="SetVelocityEx" then s.stage=1
-            elseif method=="SetVelocity" then s.stage=2 end
-            ctx.lastPush=string.format("Tir x%g | %s | %s | corps entier | %s | %.1f m/s",
-                s.force,s.shot,s.source,method,length(s.v))
-            ctx.lastShot=ctx.lastPush
+            method=pushShot(body,s)
+            ctx.lastPush=string.format("Tir x%g | %s | %s | corps entier | %s",
+                s.force,s.shot,s.source,method or "indisponible")
         else
-            method=project(body,s.v,s.lift)
-            ctx.lastPush=string.format("Vecteur 3D | boule %d | %s | %s | (%.2f,%.2f,%.2f)",
-                s.index+1,s.source,method,s.v.x,s.v.y,s.v.z)
-            if s.lift>0 then ctx.lastPush=ctx.lastPush.." | levee +"..s.lift.." m/s" end
+            if s.force==10 then method=project(body,s.v,s.lift)
+            else method=propel(body,s.v) end
+            ctx.lastPush=string.format("Vecteur 3D | boule %d | %s | %s | x%g",
+                s.index+1,s.source,method or "indisponible",s.force)
+        end
+        if method=="SetVelocity" or method=="SetVelocityEx" then s.stage=1 end
+        ctx.lastPush=ctx.lastPush..string.format(" | demande (%.2f,%.2f,%.2f) m/s",s.v.x,s.v.y,s.v.z)
+        if s.lift>0 then ctx.lastPush=ctx.lastPush.." | levee "..s.lift.." m/s" end
+        if s.shot then
+            s.summary=ctx.lastPush
+            ctx.lastShot=s.summary
         end
         ctx.report(ctx.lastPush,true)
-        if method=="indisponible" then return false end
+        if not method or method=="indisponible" then return false end
         ctx.pushes=ctx.pushes+1
         return true
     end
-    local pos=s.origin and vector(optional(body,s.field))
-    local delta=pos and sub(pos,s.origin)
-    local dist=delta and length(delta)
+    local delta,current=measureMotion(body,s,age)
     if age>=1.25 then
-        if dist and dist<30 then
+        local info="Deplacement non mesurable"
+        if delta and length(delta)<30 then
             local horizontal=math.sqrt(delta.x*delta.x+delta.y*delta.y)
-            ctx.report(string.format("%sDeplacement horizontal %.2f m | dz %.2f m | x%g",s.shot and "Tir | " or "",horizontal,delta.z,s.force),true)
-        else
-            ctx.report("Deplacement non mesurable",false)
+            info=string.format("Deplacement horizontal %.2f m | dz %.2f m",horizontal,delta.z)
         end
+        if s.measurable then
+            if s.speed>=.01 then info=info..string.format(" | avance %.2f m",s.advance) end
+            info=info..string.format(" | pic +%.2f m",s.peak)
+        end
+        info=(s.shot and "Tir | " or "")..info.." | x"..s.force
+        if s.shot and ctx.lastShot==s.summary then ctx.lastShot=s.summary.." | "..info end
+        ctx.report(info,true)
         return false
     end
-    local current=vector(optional(body,"GetVelocity"))
-    local goal=length(s.v)
-    -- The game may reset a velocity in the first few frames of a fall.
-    local travel,speed=dist,current and length(current)
-    if s.shot then
-        local axis=unit(s.v)
-        if s.rig and not s.rigChecked then
-            if age<.10 then return true end
-            s.rigChecked=true
-            if partialShot(body,s,axis) then
-                local method=spreadShot(body,s,true)
-                if method then
-                    s.stage=3
-                    ctx.lastShot=ctx.lastPush.." | "..method
-                    ctx.report("Tir | "..method,false)
-                    return true
-                end
+    if s.stage==3 or age<.10 then return true end
+    if age>.32 then s.stage=3 return true end
+    if s.rig and not s.rigChecked then
+        s.rigChecked=true
+        if partialShot(body,s,s.speed>=.1 and s.axis or unit(s.v)) then
+            -- If the body is already rising, correct only the horizontal
+            -- lag of the stalled joints.
+            local correction=s.v
+            if s.vertical and s.speed>=.1 then correction=vec(s.v.x,s.v.y,0) end
+            local method=spreadShot(body,s,true,correction)
+            if method then
+                s.spread=true
+                local summary=s.summary.." | "..method
+                if ctx.lastShot==s.summary then ctx.lastShot=summary end
+                s.summary=summary
+                ctx.report("Tir | "..method,false)
             end
         end
-        travel=delta and dot(delta,axis)
-        speed=current and dot(current,axis)
     end
-    if (travel and travel>math.min(.10,goal*.05)) or (age>=.10 and speed and speed>goal*.25) then
-        s.stage=3
-        return true
-    end
-    if age>.30 or (not current and not dist) then s.stage=3 return true end
-    if (s.stage==1 and age>=.15) or (s.stage==2 and age>=.23) then
-        s.stage=s.stage+1
-        request(body,"AwakePhysics",1)
-        local method
-        if s.shot then method=pushShot(body,s,s.stage)
-        else method=propel(body,s.v,s.stage) end
-        if method~="SetVelocity" and method~="SetVelocityEx" then s.stage=3 end
-        ctx.report("Relais projection | "..(method or "indisponible"),false)
+    if s.forward and s.vertical then s.stage=3 return true end
+    if not current and not delta and not s.measurable then return true end
+    if (s.stage==1 and age>=.15) or (s.stage==2 and age>=s.retryAt) then
+        s.retryAt=age+.10
+        local method=retryMotion(body,s,current)
+        local axes=(s.forward and "" or "XY")..(s.vertical and "" or "Z")
+        ctx.report("Relais projection "..axes.." | "..(method or "indisponible"),false)
     end
     return true
 end

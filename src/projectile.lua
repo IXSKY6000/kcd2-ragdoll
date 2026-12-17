@@ -89,6 +89,17 @@ local function onLine(fire,id,point)
     return d>0 and d<=(fire.limit or 100) and length(sub(delta,mul(fire.axis,d)))<=1.2
 end
 
+-- With no ray result the entity origin can be at the feet, outside the
+-- sight line for a head shot. Keep the same wall and distance checks.
+local function alignedPoint(fire,id)
+    local body=System.GetEntity(id)
+    if not body or body.id~=id then return end
+    local center=bodyPoint(body)
+    if onLine(fire,id,center) then return center end
+    local head=fire.heads and fire.heads[id] or nonzero(optional(body.actor,"GetHeadPos"))
+    if head and center and length(sub(head,center))<=2.6 and onLine(fire,id,head) then return head end
+end
+
 local function armShot(ctx,id,now,kind,dir,point,origin,source)
     if not dir then
         dir=origin and point and nonzero(sub(point,origin))
@@ -143,7 +154,7 @@ local function recordShot(ctx,hero,hit,shooter,id,pos,now,source)
     if ctx.cooldown[id] then
         local flight=ctx.flights[id]
         if flight and flight.shot and flight.due and flight.estimated and dir then
-            flight.v=mul(unit(dir),1.2*flight.force)
+            flight.v=withLift(mul(unit(dir),1.2*flight.force),flight.lift)
             flight.shot,flight.source,flight.estimated=kind,source.." direction jeu",false
         end
         return true
@@ -170,12 +181,13 @@ local function inferShot(ctx,now)
     end
     -- Give the actual impact priority over the sight-line estimate.
     if age<.10 then return end
-    local id=fire.id
+    local id,point=fire.id,fire.point
     if not id then
         for candidate,at in pairs(ctx.falls) do
-            if at>=fire.at-.15 and onLine(fire,candidate,bodyPoint(System.GetEntity(candidate))) then
+            local match=at>=fire.at-.15 and alignedPoint(fire,candidate)
+            if match then
                 if id then ctx.fire=nil return end -- ambiguous
-                id=candidate
+                id,point=candidate,match
             end
         end
     end
@@ -185,7 +197,7 @@ local function inferShot(ctx,now)
     local fresh=ctx.falls[id] and ctx.falls[id]>=fire.at-.15
     if not (fresh or fire.wasLive or (fire.confirmed and fire.id)) then return end
     ctx.fire=nil
-    armShot(ctx,id,now,fire.kind,nil,fire.point or bodyPoint(body),fire.origin,
+    armShot(ctx,id,now,fire.kind,nil,point or bodyPoint(body),fire.origin,
         fire.confirmed and "OnShoot estime" or "munition estimee")
     if ctx.shots[id] then ctx.shots[id].estimated=true end
 end

@@ -11,6 +11,7 @@ local function joints(body)
         if key=="hips" or key=="pelvis" or key=="chest" or key:match("^spine%d*$") then
             radius=.145
         elseif key=="head" or key=="neck" then
+            if key=="head" then names.head=true end
             radius=.10
         elseif key:match("arm$") or key:match("hand$") or key:match("thigh$") or key:match("calf$")
             or key:match("leg$") or key:match("foot$") or key:match("shoulder$") then
@@ -49,8 +50,38 @@ local function nearJoint(ctx,p,body,prev,centers,visit)
     end
     if #names==0 then
         check(vector(optional(body,"GetCenterOfMassPos")),.13)
-        check(vector(optional(body.actor,"GetHeadPos")),.10)
     end
+    if not names.head then check(vector(optional(body.actor,"GetHeadPos")),.10) end
+end
+
+-- Keep a short history of measured passes. A cut can stop or reverse
+-- before OnHit, especially when the head collider has already vanished.
+local function rememberPass(p,prev,centers,dt,now)
+    local trail=p.trail or {}
+    while #trail>0 and (now-trail[1].at>.18 or #trail>=12) do table.remove(trail,1) end
+    p.recent={a=prev,b=centers,dt=dt,at=now}
+    trail[#trail+1]=p.recent
+    p.trail=trail
+end
+
+local function matchPass(p,point,now)
+    local best
+    for _,r in ipairs(p.trail or {}) do
+        if now>=r.at and now-r.at<=.18 then
+            for i=0,p.parts-1 do
+                local a,b=r.a[i],r.b[i]
+                local d,u=closest(a,b,point)
+                if d<=(p.radius+.19)^2 then
+                    local v=mul(sub(b,a),1/r.dt)
+                    local speed=length(v)
+                    if speed>=.2 and (not best or speed>best.speed) then
+                        best={index=i,velocity=v,speed=speed,source="passage",point=mix(a,b,u),fist=p.fist}
+                    end
+                end
+            end
+        end
+    end
+    return best
 end
 
 local function extraContacts(ctx,p,owner,centers,prev,dt,now,choices,visit)
@@ -62,24 +93,11 @@ local function extraContacts(ctx,p,owner,centers,prev,dt,now,choices,visit)
     -- its reported position and owner to this sensor's current or last pass.
     local last=p.recent
     if last and now-last.at>.12 then last=nil end
+    if moving then rememberPass(p,prev,centers,dt,now) end
     for id,h in pairs(ctx.hits) do
         if h.owner==owner and not choices[id] then
-            local best=(p.radius+.14)^2
-            local index,velocity,point
-            local function match(a,b,interval)
-                for i=0,p.parts-1 do
-                    local d,u=closest(a[i],b[i],h.point)
-                    if d<best then
-                        local v=mul(sub(b[i],a[i]),1/interval)
-                        if length(v)>=.2 then
-                            best,index,velocity,point=d,i,v,mix(a[i],b[i],u)
-                        end
-                    end
-                end
-            end
-            if last then match(last.a,last.b,last.dt) end
-            match(prev,centers,dt)
-            if index then visit(id,index,point,h.part,"OnHit",velocity) end
+            local pass=matchPass(p,h.point,now)
+            if pass then visit(id,pass.index,pass.point,h.part,"OnHit",pass.velocity) end
         end
     end
     if moving or next(ctx.falls) then
@@ -97,30 +115,37 @@ local function extraContacts(ctx,p,owner,centers,prev,dt,now,choices,visit)
             end
         end
     end
-    if moving then p.recent={a=prev,b=centers,dt=dt,at=now} end
 end
 
 -- At death the living collider can disappear before the ragdoll exists.
 -- Cache a sphere pass through the NPC's position across that gap. Do not
 -- rely on a second engine contact or on the held model staying visible.
 local function deathPass(ctx,body,now)
-    local root=vector(optional(body,"GetWorldPos"))
-    if not root then return end
+    if ctx.shots[body.id] or ctx.fire then return end
     local hit=ctx.hits[body.id]
+    if hit and now-hit.at>.18 then return end
+    if hit and hit.pass then return hit.pass end
+    local root=vector(optional(body,"GetWorldPos"))
+    local head=vector(optional(body.actor,"GetHeadPos"))
+    if not root then return end
+    if not hit and cfg.force<10 and (not head or length(head)<1e-5 or length(sub(head,root))>2.6) then return end
     local best
     for owner,carrier in pairs(ctx.holders) do
         if owner~=body.id and (not hit or hit.owner==owner) then
             for _,state in ipairs(carrier) do
                 local p=state.proxy
                 local r=p and p.recent
-                if r and now>=r.at and now-r.at<=.18 then
+                if p and (hit or cfg.force<10) then
+                    local pass=matchPass(p,hit and hit.point or head,now)
+                    if pass and pass.speed>=.6 and (not best or pass.speed>best.speed) then best=pass end
+                elseif r and now>=r.at and now-r.at<=.18 then
                     for i=0,p.parts-1 do
                         local a,b=r.a[i],r.b[i]
-                        local point=hit and hit.point or vec(root.x,root.y,clamp(b.z,root.z-.15,root.z+1.85))
+                        local point=vec(root.x,root.y,clamp(b.z,root.z-.15,root.z+1.85))
                         local d=closest(a,b,point)
                         local v=mul(sub(b,a),1/r.dt)
                         local speed=length(v)
-                        if d<=(p.radius+(hit and .19 or .32))^2 and speed>=.6
+                        if d<=(p.radius+.32)^2 and speed>=.6
                             and (not best or speed>best.speed) then
                             best={index=i,velocity=v,speed=speed,source="passage"}
                         end
