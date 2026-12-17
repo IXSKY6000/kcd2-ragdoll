@@ -149,7 +149,9 @@ local function extraContacts(ctx,p,owner,centers,prev,now,choices,visit,moving,l
         for id in pairs(ctx.near) do
             if id~=owner and not choices[id] and not ctx.cooldown[id] and (moving or ctx.falls[id]) then
                 local body=System.GetEntity(id)
-                if body and body.id==id and bodyKind(body) then
+                -- Approximate joint radii may bridge the collider swap at
+                -- death, but must never trigger a near miss on an old body.
+                if body and body.id==id and (recentFall(ctx,id,now) or bodyKind(body)=="KO") then
                     if moving then nearJoint(ctx,p,body,prev,centers,visit) end
                     if last and ctx.falls[id] and not choices[id] then
                         nearJoint(ctx,p,body,last.a,last.b,function(_,i,point,part,source)
@@ -166,7 +168,10 @@ end
 -- Cache a sphere pass through the NPC's position across that gap. Do not
 -- rely on a second engine contact or on the held model staying visible.
 local function deathPass(ctx,body,now)
-    if ctx.shots[body.id] or ctx.fire then return end
+    if ctx.shots[body.id] then return end
+    for _,fire in ipairs(ctx.releases) do
+        if fire.targets[body.id] then return end
+    end
     local hit=ctx.hits[body.id]
     if hit and now-hit.at>.18 then return end
     if hit and hit.pass then return hit.pass end

@@ -1,5 +1,5 @@
 local function newContacts(report)
-    return {holders={},cooldown={},flights={},falls={},near={},rigs={},hits={},shots={},report=report,
+    return {holders={},cooldown={},flights={},falls={},delays={},releases={},near={},rigs={},hits={},shots={},report=report,
         count=0,probes=0,ready=0,pushes=0,detail="en attente",nextNotice=0}
 end
 
@@ -12,7 +12,8 @@ local function releaseAll(ctx)
     for _,carrier in pairs(ctx.holders) do releaseCarrier(carrier) end
     ctx.holders={}
     ctx.flights,ctx.hits,ctx.shots={},{},{}
-    ctx.fire,ctx.ammo,ctx.nextAmmo,ctx.lastRelease=nil,nil,nil,nil
+    ctx.releases,ctx.ammo,ctx.nextAmmo,ctx.lastRelease={},nil,nil,nil
+    ctx.falls,ctx.delays={},{}
     ctx.ready,ctx.cooldown=0,{}
 end
 
@@ -118,7 +119,6 @@ local function contacts(ctx,hero,live,now,onContact,warn)
         return false
     end
     ctx.warn,ctx.ready,ctx.detail=warn,0,"suivi inactif"
-    followLaunches(ctx,now)
     for id,hit in pairs(ctx.hits) do
         if now-hit.at>.18 then ctx.hits[id]=nil end
     end
@@ -150,5 +150,7 @@ local function contacts(ctx,hero,live,now,onContact,warn)
             ctx.holders[id]=nil
         end
     end
-    return next(ctx.holders)~=nil or next(ctx.shots)~=nil or ctx.fire~=nil
+    -- A zero-delay launch is eligible in the same tick as its contact.
+    followLaunches(ctx,now)
+    return next(ctx.holders)~=nil or next(ctx.shots)~=nil or #ctx.releases>0
 end

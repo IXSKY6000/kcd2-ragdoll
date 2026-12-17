@@ -53,7 +53,7 @@ local function onContact(context,c,magnitude,parts,t,isPlayer)
     local sensor=c.fist or string.format("boule %d/%d",c.index+1,parts)
     local info=string.format("Poussee %s | %s | x%g | demande %.2f Ns",who,sensor,cfg.force,magnitude)
     if c.motion then info=info.." | "..c.motion end
-    if c.lift then info=info..liftLabel(c.lift,c.blend) end
+    if c.grounded then info=info.." | au sol" elseif c.lift then info=info..liftLabel(c.lift,c.blend) end
     local v,pos=c.velocity,c.point
     context.lastPush=string.format("%s | %s | partie %d | point=(%.3f,%.3f,%.3f) | v=(%.2f,%.2f,%.2f)",
         info,c.source,c.part,pos.x,pos.y,pos.z,v.x,v.y,v.z)
@@ -76,11 +76,11 @@ end
 reset()
 
 function mod.status()
-    notice(string.format("%s | force x%g | tir x%g | levee %g | contacts %d | poussees %d",
-        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,cfg.projectile,cfg.levee,ctx.count,ctx.pushes))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d projectile=%g levee=%g | %s",
+    notice(string.format("%s | force x%g | tir x%g | levee %g | delai %d ms | contacts %d | poussees %d",
+        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,cfg.projectile,cfg.levee,cfg.delai,ctx.count,ctx.pushes))
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d projectile=%g levee=%g delai=%d | %s",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,cfg.projectile,cfg.levee,ctx.detail))
+        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,cfg.projectile,cfg.levee,cfg.delai,ctx.detail))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -122,15 +122,16 @@ function mod.set(name,value,extra)
                 ctx.flights,ctx.hits={},{}
                 for id,f in pairs(old) do if f.shot then ctx.flights[id]=f end end
             elseif name=="projectile" and cfg.projectile~=n then
-                ctx.shots,ctx.fire,ctx.ammo,ctx.lastRelease={},nil,nil,nil
+                ctx.shots,ctx.releases,ctx.ammo,ctx.lastRelease={},{},nil,nil
                 for id,f in pairs(ctx.flights) do if f.shot then ctx.flights[id]=nil end end
             end
             -- A gain change must not recreate or re-arm an overlapping sensor.
             if name~="visible" and name~="force" and name~="projectile" and name~="levee"
-                and name~="tout" and name~="mort" and cfg[name]~=n then releaseAll(ctx) end
+                and name~="tout" and name~="mort" and name~="delai" and cfg[name]~=n then releaseAll(ctx) end
             cfg[name]=n
             if name=="force" then notice("Corps a corps x"..tostring(n)) end
             if name=="projectile" then notice("Projectiles x"..tostring(n)) end
+            if name=="delai" then notice("Delai "..n.." ms") end
             if name=="levee" then notice(n==0 and "Levee desactivee" or "Levee "..n.." m/s") end
             log(name.."="..tostring(n))
             return
@@ -210,9 +211,12 @@ local function observe(e,now,fresh,stage)
     local s={start=now,time=now,crossed=crossed,source=source,session=ctx.flights}
     active[id]=s
     ctx.falls[id],ctx.near[id]=now,true
-    if ctx.fire and not ctx.fire.id then
-        ctx.fire.heads=ctx.fire.heads or {}
-        ctx.fire.heads[id]=nonzero(optional(e.actor,"GetHeadPos"))
+    ctx.delays[id]=cfg.delai
+    for _,fire in ipairs(ctx.releases) do
+        if not fire.id then
+            fire.heads=fire.heads or {}
+            fire.heads[id]=nonzero(optional(e.actor,"GetHeadPos"))
+        end
     end
     stats.started=stats.started+1
     local before=profileOf(e.actor)
@@ -256,9 +260,9 @@ local function beforeHit(hit,deadId)
     if cfg.mort==2 then
         local e=System.GetEntity(id)
         if not e or e.id~=id or excluded(e) then return end
-        if not live[id] then
-            -- A first hit can precede the first scan. Only a live sample
-            -- within the usual tracking range can arm this case.
+        if not live[id] and not ctx.shots[id] then
+            -- Confirmed player projectiles may identify a distant NPC
+            -- outside the normal polling sphere.
             local a,b=vector(optional(hero,"GetWorldPos")),vector(optional(e,"GetWorldPos"))
             if not a or not b or length(sub(a,b))>30 then return end
         end
@@ -377,6 +381,16 @@ local function scan(hero,now)
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC"))
         collect(System.GetEntitiesInSphereByClass(pos,30,"NPC_Female"))
     end
+    -- Only follow the few IDs identified by a pending shot outside 30 m.
+    local function watch(id)
+        if fresh[id] then return end
+        local e=System.GetEntity(id)
+        if e and e.id==id then observe(e,now,fresh,"tir") end
+    end
+    for id in pairs(ctx.shots) do watch(id) end
+    for _,fire in ipairs(ctx.releases) do
+        for id in pairs(fire.targets) do watch(id) end
+    end
     -- Death can remove an NPC from the spatial query on this exact frame.
     -- Read its last live ID once before dropping it from the tracking list.
     if cfg.mort==2 then
@@ -435,7 +449,7 @@ local function advance(id,s,now)
     if cfg.contact==1 and cfg.force>2 and not ctx.cooldown[id] and age<=.25
         and not carrying(player or g_localActor) and bodyKind(e) then
         s.pass=s.pass or deathPass(ctx,e,now)
-        if age>=.15 and s.pass and s.session==ctx.flights then
+        if age>=math.min(.15,(ctx.delays[id] or cfg.delai)/1000) and s.pass and s.session==ctx.flights then
             queueProjection(ctx,e,s.pass,now)
             ctx.count=ctx.count+1
             s.pass=nil

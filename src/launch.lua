@@ -14,6 +14,18 @@ local function bodyKind(e)
     if hp and hp<=0 then return "0 PV" end
 end
 
+-- Only a newly observed death can receive lift. A saved corpse and an
+-- already sleeping body still respond to actual physical contacts.
+local function recentFall(ctx,id,now)
+    local at=ctx.falls[id]
+    if at and now>=at and now-at<=.25 then return at end
+end
+
+local function groundLimit(v,grounded)
+    if grounded then v.z=math.min(0,v.z) end
+    return v
+end
+
 -- Blend the assisted Z speed back to the original one from about
 -- 12 to 53 degrees below horizontal. Use the incoming unit vector so
 -- the angle is independent of weapon speed and the force multiplier.
@@ -35,15 +47,15 @@ local function liftLabel(level,blend)
     return string.format(" | levee %.0f%%",blend*100)
 end
 
-local function launchVelocity(c,blend)
+local function launchVelocity(c,blend,grounded)
     local gain=(cfg.force-2)/8
     if cfg.force<10 then gain=gain*clamp(c.speed/1.2,.15,1) end
-    return withLift(mul(unit(c.velocity),6*gain),cfg.levee,blend)
+    return groundLimit(withLift(mul(unit(c.velocity),6*gain),cfg.levee,blend),grounded)
 end
 
 local function aimShot(s,direction)
     s.blend=liftBlend(direction,s.lift)
-    s.v=withLift(mul(direction,1.2*s.force),s.lift,s.blend)
+    s.v=groundLimit(withLift(mul(direction,1.2*s.force),s.lift,s.blend),s.grounded)
 end
 
 local function centerImpulse(body,v)
@@ -73,7 +85,7 @@ local function beginMotion(body,s,now)
     s.speed=length(xy)
     s.axis=unit(xy)
     s.forward=s.speed<.01
-    s.vertical=math.abs(s.v.z)<.01
+    s.vertical=s.grounded or math.abs(s.v.z)<.01
     s.peak,s.advance=0,0
 end
 
@@ -85,15 +97,16 @@ end
 
 local function launch(ctx,body,c,now)
     local low=cfg.force<=2
-    local v=low and vec(0,0,cfg.levee*c.blend) or launchVelocity(c,c.blend)
+    local v=low and vec(0,0,c.lift*c.blend) or launchVelocity(c,c.blend,c.grounded)
+    if length(v)<1e-5 then return end
     -- Local-only gains keep lateral drift. If the blended speed is
     -- still downward, there is no upward component to retry.
     local target=low and vector(optional(body,"GetVelocity"))
     if target then
-        withLift(target,cfg.levee,c.blend)
+        withLift(target,c.lift,c.blend)
         v.z=clamp(target.z,0,v.z)
     end
-    local s={v=v,class=body.class,force=cfg.force}
+    local s={v=v,class=body.class,force=cfg.force,grounded=c.grounded}
     beginMotion(body,s,now)
     local method
     if low then
@@ -186,29 +199,35 @@ end
 
 -- Keep the original x10 fallback from version 0.3. The holder may
 -- reverse direction, stop or disappear before the ragdoll is ready.
-local function project(body,v,lift)
+local function project(body,v)
     if request(body,"SetVelocity",v) then return "SetVelocity" end
     -- At x10 the original 6 m/s maps to 240 Ns. Scale the resultant
     -- impulse so adding lift never reduces its horizontal component.
-    local magnitude=lift>0 and 40*length(v) or 240
+    local magnitude=40*length(v)
     if request(body,"AddImpulse",-1,zero,unit(v),magnitude) then return "AddImpulse" end
     return "indisponible"
 end
 
 local function queueProjection(ctx,body,c,now)
-    local start=ctx.falls[body.id] or now
-    -- A shot uses a unit direction, never the incoming speed or range.
+    local id=body.id
+    local start=recentFall(ctx,id,now)
+    local fatal=start or c.fatal
+    local delay=start and ctx.delays[id] or cfg.delai
+    local due=(start or now)+delay/1000
     local power=c.shot and cfg.projectile or cfg.force
-    local s={at=now,due=start+.15,class=body.class,force=power,lift=cfg.levee,
-        index=c.index,fist=c.fist,shot=c.shot,estimated=c.estimated,source=c.source,stage=3}
+    local s={at=now,due=due,class=body.class,force=power,lift=fatal and cfg.levee or 0,
+        delay=delay,grounded=not fatal,releaseOrigin=c.origin,index=c.index,fist=c.fist,shot=c.shot,
+        estimated=c.estimated or (c.shot and not c.native),source=c.source,stage=3}
     if c.shot then
         aimShot(s,c.direction)
+    elseif power<=2 then
+        s.localLift=c
     else
         s.blend=liftBlend(unit(c.velocity),s.lift)
-        s.v=launchVelocity(c,s.blend)
+        s.v=launchVelocity(c,s.blend,s.grounded)
     end
-    ctx.flights[body.id]=s
-    ctx.cooldown[body.id]=now+.55
+    ctx.flights[id]=s
+    ctx.cooldown[id]=math.max(now+.55,due+.35)
 end
 
 -- A fall, spin or sideways slide cannot validate a forward push. Track
@@ -270,10 +289,16 @@ local function followLaunch(ctx,id,s,now)
     local body=System.GetEntity(id)
     if not body or body.id~=id or body.class~=s.class or not bodyKind(body) then return false end
     if s.due then
-        if age>.35 then return false end
+        if now>s.due+.35 then return false end
         if now<s.due then return true end
         if age<.30 and profileOf(body.actor)=="alive" then return true end
         s.due=nil
+        if s.localLift then
+            local ok=launch(ctx,body,s.localLift,now)
+            if ok then ctx.report("Levee | delai "..s.delay.." ms",false) end
+            return ok
+        end
+        if length(s.v)<1e-5 then return false end
         request(body,"AwakePhysics",1)
         beginMotion(body,s,now)
         local method
@@ -283,7 +308,7 @@ local function followLaunch(ctx,id,s,now)
             ctx.lastPush=string.format("Tir x%g | %s | %s | corps entier | %s",
                 s.force,s.shot,s.source,method or "indisponible")
         else
-            if s.force==10 then method=project(body,s.v,s.lift)
+            if s.force==10 then method=project(body,s.v)
             else method=propel(body,s.v) end
             local sensor=s.fist or ("boule "..(s.index+1))
             ctx.lastPush=string.format("Vecteur 3D | %s | %s | %s | x%g",
@@ -292,6 +317,7 @@ local function followLaunch(ctx,id,s,now)
         if method=="SetVelocity" or method=="SetVelocityEx" then s.stage=1 end
         ctx.lastPush=ctx.lastPush..string.format(" | demande (%.2f,%.2f,%.2f) m/s",s.v.x,s.v.y,s.v.z)
         ctx.lastPush=ctx.lastPush..liftLabel(s.lift,s.blend)
+            ..(s.grounded and " | au sol" or " | delai "..s.delay.." ms")
         if s.shot then
             s.summary=ctx.lastPush
             ctx.lastShot=s.summary
@@ -354,6 +380,6 @@ local function followLaunches(ctx,now)
         if not ok or not keep then ctx.flights[id]=nil end
     end
     for id,t in pairs(ctx.falls) do
-        if now-t>.35 then ctx.falls[id]=nil end
+        if now-t>.35 then ctx.falls[id],ctx.delays[id]=nil,nil end
     end
 end

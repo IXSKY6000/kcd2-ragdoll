@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>MYRTILLE - Direction du coup stabilisée et levée adaptée à son angle.</description>
+    <description>MIRABELLE - Levée au coup fatal, délai réglable et suivi des tirs à distance.</description>
     <author>IXSKY6000</author>
-    <version>0.26.0</version>
+    <version>0.27.0</version>
   </info>
 </kcd_mod>

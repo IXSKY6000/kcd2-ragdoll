@@ -71,10 +71,10 @@ def model(proxy="", crate=False):
 def simulate(package, sign, mode, period, reach, width):
     # Let the target settle before introducing the moving object.
     crate=mode in ("crate","all")
-    lift=3 if mode=="default" else int(mode in ("lift5","lift10"))
-    default=mode in ("ground5","fresh5","lift5","default")
+    lift=3 if mode in ("default","fatal") else int(mode in ("lift5","lift10"))
+    default=mode in ("ground5","fresh5","lift5","default","fatal")
     strong=default or mode in ("launch","fresh","lift10")
-    fresh=mode in ("fresh","fresh5")
+    fresh=mode in ("fresh","fresh5","lift5","lift10","fatal")
     m=model(crate=crate)
     d=mj.MjData(m)
     half=np.sqrt(.5)
@@ -259,15 +259,18 @@ def simulate(package, sign, mode, period, reach, width):
         shift=sign*(d.subtree_com[pelvis,1]-origin[1])
         extra=""
         if lift:
-            assert max(heights)>.02 and heights[-1]<max(heights)-.02, (max(heights), heights[-1])
-            if lift==3:
+            if fresh:
+                assert max(heights)>.02 and heights[-1]<max(heights)-.02, (max(heights), heights[-1])
+            if not fresh:
+                assert max(heights)<.10, max(heights)
+            elif lift==3:
                 assert .3 < max(heights) < .7, max(heights)
             extra=f" rise={max(heights):.3f}m"
         print(f"{reach:.3f}m {mode:8s} {wrist} dt={period:.3f}s COM shift={shift:.3f}m{extra}")
         assert len(launches)==1,(logs,launches,impulses)
         if default:
             assert len(impulses)==1 and impulses[0]<=12,(logs,impulses)
-            assert np.allclose(launches[0],[0,2.25*sign,lift]),launches
+            assert np.allclose(launches[0],[0,2.25*sign,lift if fresh else 0]),launches
             assert any("x5" in msg for msg in logs) and shift>.05,(shift,logs)
         else:
             assert not impulses and np.allclose(launches[0],[0,6*sign,lift]),launches
@@ -312,14 +315,14 @@ def simulate_shot(package, kind, fresh, fallback, power, lift=0):
     g.joints = lua.table_from(list(names))
     g.jointPosition = lambda name: vector(d.body(names[name]).xpos)
     g.launch, g.report = launch, logs.append
-    g.kind, g.fallback = kind, fallback
+    g.kind, g.fallback, g.fresh = kind, fallback, fresh
     g.com = vector(d.subtree_com[pelvis])
     g.origin = vector(d.subtree_com[pelvis] - [0, 10, 0])
     lua.execute("""
         time=0
         Script={SetTimer=function(ms,fn) callback=fn end}
         player={id=1,GetWorldPos=function() return origin end}
-        body={id=2,class="NPC",actor={IsDead=function() return true end}}
+        body={id=2,class="NPC",actor={IsDead=function() return not fresh or fired==true end}}
         function body:GetCenterOfMassPos() return com end
         function body:GetWorldPos() return com end
         function body:GetVelocity() return velocity end
@@ -329,7 +332,7 @@ def simulate_shot(package, kind, fresh, fallback, power, lift=0):
             assert(w.x==0 and w.y==0 and w.z==0)
             launch(v)
         end
-        SinglePlayer={Client={OnHit=function() end}}
+        SinglePlayer={Client={OnHit=function() fired=true end}}
         System={GetCurrTime=function() return time end,
             GetEntity=function(id) if id==2 then return body end end,
             LogAlways=function(line) report(line) end}
@@ -362,10 +365,12 @@ def simulate_shot(package, kind, fresh, fallback, power, lift=0):
         if sample:
             movement = np.array([d.body(name).xpos[1] for name in names.values()]) - before
     shift = d.subtree_com[pelvis, 1] - start
-    assert len(launches) == 1 and np.allclose(launches[0], [0, 1.2*power, lift]), (launches, logs)
+    assert len(launches) == 1 and np.allclose(launches[0], [0, 1.2*power, lift if fresh else 0]), (launches, logs)
     assert any("Tir | Deplacement horizontal" in entry for entry in logs), logs
     assert np.min(movement) > 0, (movement, logs)
-    if lift:
+    if not fresh and lift:
+        assert max(heights) < .10 and shift > .05, (max(heights), shift, logs)
+    elif lift:
         assert .3 < max(heights) < .7 and heights[-1] < .1, (max(heights), heights[-1], logs)
         assert .5 < shift < 4, (shift, logs)
     elif power == 2:
@@ -388,6 +393,6 @@ if __name__=="__main__":
                 simulate_shot(package, kind, fresh, fallback, 2, lift=3)
     for sign in (-1,1):
         for period in (.016,.034):
-            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5","lift5","lift10","default"):
+            for mode in ("touch","slow","double","miss","still","disabled","crate","all","launch","fresh","ground5","fresh5","lift5","lift10","default","fatal"):
                 for reach,width in [(.85,.09),(.686,.06)]:
                     simulate(package,sign,mode,period,reach,width)

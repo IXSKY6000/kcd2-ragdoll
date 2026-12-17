@@ -63,6 +63,9 @@ end
 local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
     local id=body.id
     ctx.hits[id]=nil
+    local fall=recentFall(ctx,id,now)
+    c.grounded=kind~="objet" and not fall
+    c.lift=fall and cfg.levee or 0
     if kind~="objet" and cfg.force==10 then
         queueProjection(ctx,body,c,now)
         return "vecteur 3D en attente"
@@ -72,28 +75,28 @@ local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
     local magnitude=math.min(35,scale*c.speed*cfg.force)
     local strong=kind~="objet" and cfg.force>2
     if strong then magnitude=math.min(magnitude,12) end
-    ctx.cooldown[id]=now+(strong and .40 or .12)
+    ctx.cooldown[id]=now+((strong or fall) and .40 or .12)
     local direction=unit(c.velocity)
-    c.blend=kind~="objet" and liftBlend(direction,cfg.levee) or 0
+    c.blend=liftBlend(direction,c.lift)
     local lift=c.blend>0
     if body.AddImpulse or strong or lift then request(body,"AwakePhysics",1) end
     local launched,pending
-    if strong and ctx.falls[id] and now<ctx.falls[id]+.15 then
+    if fall and (strong or lift) and now<fall+(ctx.delays[id] or cfg.delai)/1000 then
         -- Keep the local contact at the actual impact. Only defer translation.
         queueProjection(ctx,body,c,now)
         pending=true
     elseif strong or lift then
         launched=launch(ctx,body,c,now)
-        if launched then c.lift=cfg.levee end
     end
-    if lift and direction.z<0 then
-        -- Reduce only the downward component, preserving lateral force.
-        direction=vec(direction.x,direction.y,direction.z*(1-c.blend))
+    if (lift and direction.z<0) or (c.grounded and direction.z>0) then
+        -- A rising blade may nudge the struck limb, never launch the body.
+        local z=c.grounded and math.min(direction.z,1.5/magnitude) or direction.z*(1-c.blend)
+        direction=vec(direction.x,direction.y,z)
         magnitude=magnitude*length(direction)
         direction=unit(direction)
     end
     local localPush=magnitude>1e-5 and request(body,"AddImpulse",c.part,c.point,direction,magnitude)
-    if pending then return "projection en attente" end
+    if pending and strong then return "projection en attente" end
     if localPush or launched then
         ctx.pushes=ctx.pushes+1
         onContact(ctx,c,localPush and magnitude or 0,parts,now,isPlayer)
