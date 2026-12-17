@@ -338,9 +338,9 @@ def simulate_shot(package, kind, fresh, fallback, power, lift=0):
             LogAlways=function(line) report(line) end}
     """)
     lua.execute(code)
-    if not lift:
-        g.FedhoriaKCD.set("levee", 0)
-    if power != 2:
+    if lift:
+        g.FedhoriaKCD.set("levee_projectile", lift)
+    if power != 4:
         g.FedhoriaKCD.set("projectile", power)
     lua.execute("""
         local hit={type=kind,shooterId=1,target=body,pos=com}
@@ -375,6 +375,8 @@ def simulate_shot(package, kind, fresh, fallback, power, lift=0):
         assert .5 < shift < 4, (shift, logs)
     elif power == 2:
         assert .05 < shift < 2.5, (shift, logs)
+    elif power in (3, 4):
+        assert .15 < shift < 5 and max(heights) < .15, (shift, max(heights), logs)
     else:
         assert 8 < shift < 13, (shift, logs)
     print(f"projectile {kind} x{power} fresh={fresh} fallback={fallback} COM shift={shift:.3f}m lift={lift} rise={max(heights):.3f}m")
@@ -388,7 +390,7 @@ if __name__=="__main__":
     for kind in ("arrow", "bolt", "bullet"):
         for fresh in (False, True):
             for fallback in (False, True):
-                for power in (2, 10):
+                for power in (2, 3, 4, 10):
                     simulate_shot(package, kind, fresh, fallback, power)
                 simulate_shot(package, kind, fresh, fallback, 2, lift=3)
     for sign in (-1,1):

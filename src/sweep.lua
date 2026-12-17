@@ -174,21 +174,22 @@ local function deathPass(ctx,body,now)
     end
     local hit=ctx.hits[body.id]
     if hit and now-hit.at>.18 then return end
-    if hit and hit.pass then return hit.pass end
+    if hit and hit.pass and meleeForce(hit.pass.fist)>2 then return hit.pass end
     local root=vector(optional(body,"GetWorldPos"))
     local head=vector(optional(body.actor,"GetHeadPos"))
     if not root then return end
-    if not hit and cfg.force<10 and (not head or length(head)<1e-5 or length(sub(head,root))>2.6) then return end
+    if head and (length(head)<1e-5 or length(sub(head,root))>2.6) then head=nil end
     local best
     for owner,carrier in pairs(ctx.holders) do
         if owner~=body.id and (not hit or hit.owner==owner) then
             for _,state in ipairs(carrier) do
                 local p=state.proxy
                 local r=p and p.recent
-                if p and (hit or cfg.force<10) then
+                local power=p and meleeForce(p.fist) or 0
+                if power>2 and (hit or (power<10 and head)) then
                     local pass=matchPass(p,hit and hit.point or head,now)
                     if pass and pass.speed>=.6 and (not best or pass.distance<best.distance) then best=pass end
-                elseif r and now>=r.at and now-r.at<=.18 then
+                elseif power==10 and r and now>=r.at and now-r.at<=.18 then
                     for i=0,p.parts-1 do
                         local a,b=r.a[i],r.b[i]
                         local point=vec(root.x,root.y,clamp(b.z,root.z-.15,root.z+1.85))
@@ -197,7 +198,7 @@ local function deathPass(ctx,body,now)
                         local speed=v and length(v)
                         if speed and speed>=.6
                             and (not best or speed>best.speed) then
-                            best={index=i,velocity=v,speed=speed,source="passage",fist=p.fist}
+                            best={index=i,velocity=v,speed=speed,distance=d,source="passage",fist=p.fist}
                         end
                     end
                 end

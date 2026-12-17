@@ -3,8 +3,8 @@
   <info>
     <name>Fedhoria KCD - Contacts</name>
     <modid>fedhoria_kcd</modid>
-    <description>MIRABELLE - Levée au coup fatal, délai réglable et suivi des tirs à distance.</description>
+    <description>CLEMENTINE - Détection des tirs et réglages de poussée et de levée par type de coup.</description>
     <author>IXSKY6000</author>
-    <version>0.27.0</version>
+    <version>0.28.0</version>
   </info>
 </kcd_mod>

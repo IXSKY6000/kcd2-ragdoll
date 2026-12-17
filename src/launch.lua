@@ -47,10 +47,10 @@ local function liftLabel(level,blend)
     return string.format(" | levee %.0f%%",blend*100)
 end
 
-local function launchVelocity(c,blend,grounded)
-    local gain=(cfg.force-2)/8
-    if cfg.force<10 then gain=gain*clamp(c.speed/1.2,.15,1) end
-    return groundLimit(withLift(mul(unit(c.velocity),6*gain),cfg.levee,blend),grounded)
+local function launchVelocity(c,blend,grounded,power,lift)
+    local gain=(power-2)/8
+    if power<10 then gain=gain*clamp(c.speed/1.2,.15,1) end
+    return groundLimit(withLift(mul(unit(c.velocity),6*gain),lift,blend),grounded)
 end
 
 local function aimShot(s,direction)
@@ -72,7 +72,7 @@ local function beginMotion(body,s,now)
     s.origin=vector(optional(body,"GetCenterOfMassPos"))
     s.field=s.origin and "GetCenterOfMassPos" or "GetWorldPos"
     s.origin=s.origin or vector(optional(body,s.field))
-    if s.field=="GetWorldPos" then
+    if s.shot or s.field=="GetWorldPos" then
         for _,name in ipairs({"Hips","Bip01 Pelvis","Pelvis"}) do
             local p=vector(optional(body,"GetBonePos",name))
             if p and length(p)>1e-5 then
@@ -96,8 +96,9 @@ local function propel(body,v)
 end
 
 local function launch(ctx,body,c,now)
-    local low=cfg.force<=2
-    local v=low and vec(0,0,c.lift*c.blend) or launchVelocity(c,c.blend,c.grounded)
+    local power=meleeForce(c.fist)
+    local low=power<=2
+    local v=low and vec(0,0,c.lift*c.blend) or launchVelocity(c,c.blend,c.grounded,power,c.lift)
     if length(v)<1e-5 then return end
     -- Local-only gains keep lateral drift. If the blended speed is
     -- still downward, there is no upward component to retry.
@@ -106,7 +107,7 @@ local function launch(ctx,body,c,now)
         withLift(target,c.lift,c.blend)
         v.z=clamp(target.z,0,v.z)
     end
-    local s={v=v,class=body.class,force=cfg.force,grounded=c.grounded}
+    local s={v=v,class=body.class,force=power,fist=c.fist,grounded=c.grounded}
     beginMotion(body,s,now)
     local method
     if low then
@@ -214,8 +215,9 @@ local function queueProjection(ctx,body,c,now)
     local fatal=start or c.fatal
     local delay=start and ctx.delays[id] or cfg.delai
     local due=(start or now)+delay/1000
-    local power=c.shot and cfg.projectile or cfg.force
-    local s={at=now,due=due,class=body.class,force=power,lift=fatal and cfg.levee or 0,
+    local power=c.shot and cfg.projectile or meleeForce(c.fist)
+    local lift=c.shot and cfg.levee_projectile or meleeLift(c.fist)
+    local s={at=now,due=due,class=body.class,force=power,lift=fatal and lift or 0,
         delay=delay,grounded=not fatal,releaseOrigin=c.origin,index=c.index,fist=c.fist,shot=c.shot,
         estimated=c.estimated or (c.shot and not c.native),source=c.source,stage=3}
     if c.shot then
@@ -224,7 +226,7 @@ local function queueProjection(ctx,body,c,now)
         s.localLift=c
     else
         s.blend=liftBlend(unit(c.velocity),s.lift)
-        s.v=launchVelocity(c,s.blend,s.grounded)
+        s.v=launchVelocity(c,s.blend,s.grounded,power,s.lift)
     end
     ctx.flights[id]=s
     ctx.cooldown[id]=math.max(now+.55,due+.35)
@@ -248,12 +250,18 @@ local function measureMotion(body,s,age)
     sample(delta)
     if s.hip then
         local hip=vector(optional(body,"GetBonePos",s.hip))
-        if hip and length(hip)>1e-5 then sample(sub(hip,s.hipOrigin)) end
+        if hip and length(hip)>1e-5 then
+            sample(sub(hip,s.hipOrigin))
+            s.measuredHip=true
+        end
     end
     -- Wait past the first frames: a binding can echo the requested speed
     -- before a profile switch clears it.
     if age>=.10 and current then
-        if dot(current,s.axis)>s.speed*.25 then s.forward=true end
+        -- A shot can echo the requested velocity on a motionless ragdoll.
+        -- Require actual progress when both COM and pelvis are readable.
+        if not (s.shot and s.measuredHip and delta and s.field=="GetCenterOfMassPos")
+            and dot(current,s.axis)>s.speed*.25 then s.forward=true end
         if current.z*s.v.z>s.v.z*s.v.z*.25 then s.vertical=true end
     end
     return delta,current
@@ -283,10 +291,13 @@ end
 
 local function followLaunch(ctx,id,s,now)
     local age=now-s.at
-    local power=s.shot and cfg.projectile or cfg.force
+    local power=s.shot and cfg.projectile or meleeForce(s.fist)
     if age<0 or age>1.8 or power~=s.force then return false end
     if not s.due and age>.65 and age<1.25 then return true end
     local body=System.GetEntity(id)
+    -- Keep only the pending request across a missing entity frame. Recheck
+    -- identity, class and eligibility before ever touching the body.
+    if not body and s.shot and s.due and now<=s.due+.10 then return true end
     if not body or body.id~=id or body.class~=s.class or not bodyKind(body) then return false end
     if s.due then
         if now>s.due+.35 then return false end
@@ -337,6 +348,9 @@ local function followLaunch(ctx,id,s,now)
         if s.measurable then
             if s.speed>=.01 then info=info..string.format(" | avance %.2f m",s.advance) end
             info=info..string.format(" | pic +%.2f m",s.peak)
+            if s.shot and s.speed>=.1 and s.advance<.03 then
+                info=info.." | avance faible (<3 cm)"
+            end
         end
         info=(s.shot and "Tir | " or "")..info.." | x"..s.force
         if s.shot and ctx.lastShot==s.summary then ctx.lastShot=s.summary.." | "..info end

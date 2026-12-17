@@ -65,15 +65,16 @@ local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
     ctx.hits[id]=nil
     local fall=recentFall(ctx,id,now)
     c.grounded=kind~="objet" and not fall
-    c.lift=fall and cfg.levee or 0
-    if kind~="objet" and cfg.force==10 then
+    local power=meleeForce(c.fist)
+    c.lift=fall and meleeLift(c.fist) or 0
+    if kind~="objet" and power==10 then
         queueProjection(ctx,body,c,now)
         return "vecteur 3D en attente"
     end
     -- Cap the equivalent mass for very light props in fed_tout.
     local scale=math.min(2.5,mass or 2.5)
-    local magnitude=math.min(35,scale*c.speed*cfg.force)
-    local strong=kind~="objet" and cfg.force>2
+    local magnitude=math.min(35,scale*c.speed*power)
+    local strong=kind~="objet" and power>2
     if strong then magnitude=math.min(magnitude,12) end
     ctx.cooldown[id]=now+((strong or fall) and .40 or .12)
     local direction=unit(c.velocity)
@@ -108,6 +109,7 @@ end
 
 local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
     local owner=holder.id
+    local power=meleeForce(p.fist)
     local dt=now-p.time
     local prev=p.centers
     local valid=prev and dt>=0.004 and dt<=0.10
@@ -117,7 +119,7 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
         valid=distance<=math.min(1.05,dt*32)
     end
     local moving,last
-    if valid and cfg.force>0 then
+    if valid and power>0 then
         moving,last=trackSwing(p,prev,centers,dt,now)
     else
         p.recent,p.trail=nil,nil
@@ -131,7 +133,7 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
             touched[id]=true
             if not p.touched or not p.touched[id] then ctx.count=ctx.count+1 end
         end
-        if not valid or p.latched[id] or ctx.cooldown[id] or cfg.force==0 then
+        if not valid or p.latched[id] or ctx.cooldown[id] or power==0 then
             latched[id]=true
             return
         end
@@ -176,17 +178,17 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
         end
     end
     local canTrace=Physics and Physics.RayWorldIntersection
-    if valid and canTrace and cfg.force>0 then
+    if valid and canTrace and power>0 then
         for i=0,p.parts-1 do
             local delta=sub(centers[i],prev[i])
             local travel=length(delta)
-            if travel>=dt*0.2 and (not precise or travel>1.5*p.radius or cfg.force>2) then
+            if travel>=dt*0.2 and (not precise or travel>1.5*p.radius or power>2) then
                 local id,point,part=swept(ctx,owner,item,prev[i],delta)
                 if id then consider(id,i,point,part,"trajet") end
             end
         end
     end
-    if valid and cfg.force>2 then
+    if valid and power>2 then
         extraContacts(ctx,p,owner,centers,prev,now,choices,consider,moving,last)
     end
     -- One entry per body. A single contact patch may span several slots

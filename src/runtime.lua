@@ -43,15 +43,15 @@ function mod.tir()
     local message=ctx.lastShot or "Aucun tir detecte"
     local hero=player or g_localActor
     local hand=hero and heldRanged(hero)
-    log(string.format("Projectiles x%g | actif=%d contact=%d | en main=%s | %s",
-        cfg.projectile,cfg.actif,cfg.contact,hand or "inconnu",message))
+    log(string.format("Projectiles x%g | levee_projectile=%g | actif=%d contact=%d | en main=%s | %s",
+        cfg.projectile,cfg.levee_projectile,cfg.actif,cfg.contact,hand or "inconnu",message))
     notice(message)
 end
 
 local function onContact(context,c,magnitude,parts,t,isPlayer)
     local who=isPlayer and "joueur" or "PNJ"
     local sensor=c.fist or string.format("boule %d/%d",c.index+1,parts)
-    local info=string.format("Poussee %s | %s | x%g | demande %.2f Ns",who,sensor,cfg.force,magnitude)
+    local info=string.format("Poussee %s | %s | x%g | demande %.2f Ns",who,sensor,meleeForce(c.fist),magnitude)
     if c.motion then info=info.." | "..c.motion end
     if c.grounded then info=info.." | au sol" elseif c.lift then info=info..liftLabel(c.lift,c.blend) end
     local v,pos=c.velocity,c.point
@@ -76,11 +76,13 @@ end
 reset()
 
 function mod.status()
-    notice(string.format("%s | force x%g | tir x%g | levee %g | delai %d ms | contacts %d | poussees %d",
-        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,cfg.projectile,cfg.levee,cfg.delai,ctx.count,ctx.pushes))
-    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d projectile=%g levee=%g delai=%d | %s",
+    notice(string.format("%s | arme x%g +%g | poing x%g +%g | tir x%g +%g | delai %d ms",
+        cfg.tout==1 and "TOUT" or "CORPS",cfg.force,cfg.levee,cfg.force_poing,cfg.levee_poing,
+        cfg.projectile,cfg.levee_projectile,cfg.delai))
+    log(string.format("actif=%s force=%.2f scans=%d proches=%d chutes=%d contacts=%d tests=%d formes=%d poussees=%d tout=%d projectile=%g levee=%g force_poing=%g levee_poing=%g levee_projectile=%g delai=%d | %s",
         tostring(cfg.actif==1),cfg.force,stats.scans,stats.nearby,stats.started,
-        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,cfg.projectile,cfg.levee,cfg.delai,ctx.detail))
+        ctx.count,ctx.probes,ctx.ready,ctx.pushes,cfg.tout,cfg.projectile,cfg.levee,
+        cfg.force_poing,cfg.levee_poing,cfg.levee_projectile,cfg.delai,ctx.detail))
 end
 function mod.toggle()
     cfg.actif=1-cfg.actif
@@ -108,6 +110,26 @@ function mod.export()
     log(table.concat(line," "))
 end
 
+-- Invalidate only the old gain's samples. Keep separate punches, shots
+-- and weapon strikes in progress, and never re-arm a latched contact.
+local function clearMelee(fists)
+    local function matches(c)
+        return c and not c.shot and (not not c.fist)==fists
+    end
+    for id,f in pairs(ctx.flights) do if matches(f) then ctx.flights[id]=nil end end
+    for id,h in pairs(ctx.hits) do if matches(h.pass) then ctx.hits[id]=nil end end
+    for _,s in pairs(active) do if matches(s.pass) then s.pass=nil end end
+    for _,carrier in pairs(ctx.holders) do
+        for _,state in ipairs(carrier) do
+            local p=state.proxy
+            if matches(p) then p.recent,p.trail=nil,nil end
+        end
+    end
+end
+
+local gains={force="Armes",force_poing="Poings",projectile="Projectiles"}
+local lifts={levee="armes",levee_poing="poings",levee_projectile="projectiles"}
+
 function mod.set(name,value,extra)
     local n=tonumber((tostring(value):gsub(",",".")))
     for _,p in ipairs(parameters) do
@@ -117,22 +139,18 @@ function mod.set(name,value,extra)
                 return
             end
             if name=="actif" and cfg.actif~=n then reset() end
-            if name=="force" and cfg.force~=n then
-                local old=ctx.flights
-                ctx.flights,ctx.hits={},{}
-                for id,f in pairs(old) do if f.shot then ctx.flights[id]=f end end
+            if (name=="force" or name=="force_poing") and cfg[name]~=n then
+                clearMelee(name=="force_poing")
             elseif name=="projectile" and cfg.projectile~=n then
                 ctx.shots,ctx.releases,ctx.ammo,ctx.lastRelease={},{},nil,nil
                 for id,f in pairs(ctx.flights) do if f.shot then ctx.flights[id]=nil end end
             end
-            -- A gain change must not recreate or re-arm an overlapping sensor.
-            if name~="visible" and name~="force" and name~="projectile" and name~="levee"
+            if name~="visible" and not gains[name] and not lifts[name]
                 and name~="tout" and name~="mort" and name~="delai" and cfg[name]~=n then releaseAll(ctx) end
             cfg[name]=n
-            if name=="force" then notice("Corps a corps x"..tostring(n)) end
-            if name=="projectile" then notice("Projectiles x"..tostring(n)) end
+            if gains[name] then notice(gains[name].." x"..n) end
+            if lifts[name] then notice("Levee "..lifts[name].." "..n.." m/s") end
             if name=="delai" then notice("Delai "..n.." ms") end
-            if name=="levee" then notice(n==0 and "Levee desactivee" or "Levee "..n.." m/s") end
             log(name.."="..tostring(n))
             return
         end
@@ -223,7 +241,7 @@ local function observe(e,now,fresh,stage)
     local method,forced
     method,s.verify,forced=transition(e,before)
     if forced then rememberFall(e) end
-    if cfg.contact==1 and cfg.force>2 and not ctx.cooldown[id] and bodyKind(e) then
+    if cfg.contact==1 and projectsMelee() and not ctx.cooldown[id] and bodyKind(e) then
         s.pass=deathPass(ctx,e,now)
     end
     local reason=crossed and "0 PV" or "IsDead"
@@ -244,12 +262,12 @@ local function beforeHit(hit,deadId)
     if not hit or not hero or cfg.actif==0 or FedhoriaKCD~=mod then return end
     local id=deadId or (type(hit.target)=="table" and hit.target.id) or hit.targetId
     if not id or (pickup and pickup.id==id) then return end
-    if cfg.contact==1 and (cfg.force>2 or cfg.projectile>0) then
+    if cfg.contact==1 and (projectsMelee() or cfg.projectile>0) then
         local shooter=validHandle(hit.shooterId) or (type(hit.shooter)=="table" and hit.shooter.id)
         local pos=nonzero(hit.pos) or nonzero(hit.position) or nonzero(hit.hitPos)
         local ok,shot=pcall(recordShot,ctx,hero,hit,shooter,id,pos,nowSeconds(),deadId and "OnDamage" or "OnHit")
         if not ok then warn("tir",shot) end
-        if not shot and cfg.force>2 and shooter and ctx.holders[shooter] and pos then
+        if not shot and projectsMelee() and shooter and ctx.holders[shooter] and pos then
             local h={at=nowSeconds(),owner=shooter,point=pos,part=hit.ipart}
             ctx.hits[id]=h
             local body=System.GetEntity(id)
@@ -366,7 +384,7 @@ local function scan(hero,now)
             if not ok then warn("observation",err) end
             -- Narrow the fallback list once per scan, not per moving item.
             if ok and e and e.id and (e.actor or e.class=="DeadBody" or e.type=="DeadBody") then
-                if not fresh[e.id] or (cfg.force>2 and bodyKind(e)) then ctx.near[e.id]=true end
+                if not fresh[e.id] or (projectsMelee() and bodyKind(e)) then ctx.near[e.id]=true end
             end
         end
     end
@@ -446,10 +464,11 @@ local function advance(id,s,now)
     end
     -- Prefer a precise contact, but keep the last moving sphere when the
     -- engine drops the collider between the hit and the new physics profile.
-    if cfg.contact==1 and cfg.force>2 and not ctx.cooldown[id] and age<=.25
+    if cfg.contact==1 and projectsMelee() and not ctx.cooldown[id] and age<=.25
         and not carrying(player or g_localActor) and bodyKind(e) then
         s.pass=s.pass or deathPass(ctx,e,now)
-        if age>=math.min(.15,(ctx.delays[id] or cfg.delai)/1000) and s.pass and s.session==ctx.flights then
+        if age>=math.min(.15,(ctx.delays[id] or cfg.delai)/1000) and s.pass
+            and meleeForce(s.pass.fist)>2 and s.session==ctx.flights then
             queueProjection(ctx,e,s.pass,now)
             ctx.count=ctx.count+1
             s.pass=nil

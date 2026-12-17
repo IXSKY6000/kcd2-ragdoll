@@ -113,9 +113,9 @@ local function watchDistant(hero,fire)
     end
     if collect(System.GetEntitiesInSphereByClass,"NPC") then
         collect(System.GetEntitiesInSphereByClass,"NPC_Female")
-    else
-        collect(System.GetEntitiesInSphere)
     end
+    -- A valid class query can still miss a specialised human subclass.
+    if count==0 then collect(System.GetEntitiesInSphere) end
 end
 
 local function fired(ctx,hero,kind,now,confirmed)
@@ -130,7 +130,8 @@ local function fired(ctx,hero,kind,now,confirmed)
     if #releases>=3 then table.remove(releases,1) end
     releases[#releases+1]=fire
     ctx.lastRelease=now
-    shotNote(ctx,"Depart | "..fire.kind.." | "..(confirmed and "OnShoot" or "munition -1"),false)
+    fire.note="Depart | "..fire.kind.." | "..(confirmed and "OnShoot" or "munition -1")
+    shotNote(ctx,fire.note,false)
 end
 
 -- An ammo decrease alone may be a reload. Without OnShoot or OnHit it
@@ -175,8 +176,8 @@ local function projectileVelocity(hit)
     local id=validHandle(hit.projectileId) or (projectile and validHandle(projectile.id))
     local v=projectile and nonzero(optional(projectile,"GetVelocity"))
     if not v and id then
-        local e=System.GetEntity(id)
-        if e and e.id==id and not e.actor then v=nonzero(optional(e,"GetVelocity")) end
+        local ok,e=pcall(System.GetEntity,id)
+        if ok and e and e.id==id and not e.actor then v=nonzero(optional(e,"GetVelocity")) end
     end
     if v and length(v)>=1 then return v end
 end
@@ -218,25 +219,28 @@ local function recordShot(ctx,hero,hit,shooter,id,pos,now,source)
     local origin=(pending and pending.releaseOrigin) or (fire and fire.origin) or playerPoint(hero)
     if fire then kind=kind or fire.kind end
     if not kind then
-        if not point or not origin or length(sub(point,origin))<=2.5 then return end
+        local target=point or bodyPoint(body)
+        if not target or not origin or length(sub(target,origin))<=2.5 then return end
         kind=heldRanged(hero)
     end
     if not kind then return end
     if cfg.projectile==0 then return true end
 
-    local dir=nonzero(hit.dir) or nonzero(hit.direction) or nonzero(hit.velocity)
-    local line=origin and point and nonzero(sub(point,origin))
+    local impact=point or (fire and fire.point)
+    local line=origin and impact and nonzero(sub(impact,origin))
     -- Some callbacks describe a deflection. Reject a direction pointing
     -- back to the shooter or almost perpendicular to a distant impact.
-    local function plausible(v)
-        return v and (not line or length(line)<5 or dot(unit(v),unit(line))>.35)
+    local function plausible(raw)
+        local v=nonzero(raw)
+        if v and (not line or length(line)<5 or dot(unit(v),unit(line))>.35) then return v end
     end
-    if not plausible(dir) then
-        dir=projectileVelocity(hit)
-        if plausible(dir) then source=source.." vitesse projectile" else dir=nil end
+    local dir=plausible(hit.dir) or plausible(hit.direction) or plausible(hit.velocity)
+    if not dir then
+        dir=plausible(projectileVelocity(hit))
+        if dir then source=source.." vitesse projectile" end
     end
     if not dir and not point then
-        point=(fire and fire.point) or bodyPoint(body)
+        point=impact or bodyPoint(body)
         source=source.." corps estime"
     end
     if ctx.cooldown[id] then
@@ -260,7 +264,9 @@ end
 local function inferShot(ctx,fire,now)
     local age=now-fire.at
     if age<0 or age>flightTime then
-        shotNote(ctx,"Depart | aucun impact confirme",false)
+        if ctx.lastShot==fire.note and fire==ctx.releases[#ctx.releases] then
+            shotNote(ctx,"Depart | aucun impact confirme",false)
+        end
         return true
     end
     if age<math.min(.10,cfg.delai/1000) then return end

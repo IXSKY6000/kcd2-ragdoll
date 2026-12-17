@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("MIRABELLE 0.27.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("CLEMENTINE 0.28.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="MIRABELLE")
-    local label="Fedhoria MIRABELLE 0.27.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="CLEMENTINE")
+    local label="Fedhoria CLEMENTINE 0.28.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -541,7 +541,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     game:cmd("params")
     assert(table.concat(game.messages," "):match("fed_set.*contact=1.*longueur=0.85"))
     local original=game:cmd("export")
-    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=5 longueur=0.85 visible=1 axe=3 inverse=0 mort=2 tout=0"))
+    assert(original:match("FED_CONFIG actif=1 contact=1 pnj=1 force=5 force_poing=5 longueur=0.85 visible=1 axe=3 inverse=0 mort=2 tout=0"))
     set("pnj","0.5")
     set("longueur","9")
     set("unknown","0")
@@ -551,7 +551,7 @@ check("console list, safe edits, export, legacy shortcuts and reset",function()
     set("inverse","1")
     set("force","1")
     game:cmd("power")
-    assert(game:cmd("export"):match("pnj=0 force=1.25 longueur=1.3 visible=1 axe=3 inverse=1"))
+    assert(game:cmd("export"):match("pnj=0 force=1.25 force_poing=5 longueur=1.3 visible=1 axe=3 inverse=1"))
     game:cmd("reset")
     assert(game:cmd("export")==original)
 end)
@@ -1591,7 +1591,7 @@ end)
 check("each fist uses its own XYZ travel, closest real point and no held item ID",function()
     for _,side in ipairs({"Right","Left"}) do
         local g,e,b,p=bareHands()
-        g.FedhoriaKCD.set("levee",0)
+        g.FedhoriaKCD.set("levee_poing",0)
         local key=side.."HandMiddle1"
         local sign=side=="Right" and 1 or -1
         g:wait(.12)
@@ -1833,13 +1833,13 @@ check("unverified inventories, missing APIs and unrelated saves fail closed",fun
     assert(g:cmd("retire"):find("Aucun kit") and i.removed==0)
 end)
 
+local shotSpeed=4.8 -- default x4, before assisted lift
 local function projectile(g,b,kind)
     return {target=b,shooterId=g.player.id,pos=v(3,14,1),dir=v(0,4,-3),ipart=8,type=kind}
 end
 check("player arrows, bolts and balls have equal speed regardless of incoming velocity, after zero HP",function()
     for _,kind in ipairs({"arrow","bolt","bullet"}) do
         local g=world()
-        g.FedhoriaKCD.set("levee",0)
         local b=g:npc(2)
         setHealth(b,30)
         instrument(b,"alive")
@@ -1857,9 +1857,9 @@ check("player arrows, bolts and balls have equal speed regardless of incoming ve
         assert(b.profile=="ragdoll" and #b.launches==0)
         g:wait(.17)
         assert(#b.launches==1 and #b.pushes==0)
-        near(b.launches[1].y,2.4*.8)
-        near(b.launches[1].z,-2.4*.6)
-        assert(g:cmd("os"):find("Tir x2") and g:cmd("os"):find("direction jeu"))
+        near(b.launches[1].y,shotSpeed*.8)
+        near(b.launches[1].z,-shotSpeed*.6)
+        assert(g:cmd("os"):find("Tir x4") and g:cmd("os"):find("direction jeu"))
     end
 end)
 check("a projectile ID works at x10 and duplicate callbacks cannot add a second push",function()
@@ -1956,8 +1956,8 @@ check("two-point fallback is normalized from the captured player position and su
         origin.x,h.pos.y=200,500
         g:wait(.28)
         assert(#b.launches==1 and g:cmd("os"):find("2 points"))
-        near(b.launches[1].x,-1.44)
-        near(b.launches[1].y,1.92)
+        near(b.launches[1].x,-shotSpeed*.6)
+        near(b.launches[1].y,shotSpeed*.8)
         near(b.launches[1].z,0)
     end
 end)
@@ -1976,7 +1976,7 @@ check("direction without point, target centre fallback, and a distinct live game
         assert(a==nil and r=="native" and t==b)
         g:wait(.08)
         assert(#b.launches==1)
-        near(b.launches[1].z,direction and -1.44 or 2.4)
+        near(b.launches[1].z,direction and -shotSpeed*.6 or shotSpeed)
     end
 end)
 check("console power changes and cancellation stay independent across melee and shots",function()
@@ -1984,9 +1984,9 @@ check("console power changes and cancellation stay independent across melee and 
     g.FedhoriaKCD.set("levee",0)
     local b=g:npc(2)
     b.dead=true
-    assert(g:cmd("export"):match("projectile=2$"))
+    assert(g:cmd("export"):match("projectile=4$"))
     for _,amount in ipairs({-1,21,"nan"}) do g.FedhoriaKCD.set("projectile",amount) end
-    assert(g:cmd("status"):find("projectile=2 "))
+    assert(g:cmd("status"):find("projectile=4 "))
     g.FedhoriaKCD.set("projectile","2,5")
     assert(g:cmd("export"):find("force=5") and g:cmd("export"):find("projectile=2.5"))
     g.SinglePlayer.Client:OnHit(projectile(g,b,"arrow"))
@@ -2047,7 +2047,7 @@ check("OnShoot retains native results and ray output, requires a real release, a
         g:wait(.38)
         assert(#b.launches==(reason=="ok" and 1 or 0) and #other.launches==0,reason)
         if reason=="ok" then
-            near(b.launches[1].y,2.4)
+            near(b.launches[1].y,shotSpeed)
             assert(g:cmd("os"):find("OnShoot estime"))
         end
     end
@@ -2063,7 +2063,7 @@ check("a native impact beats the sight-line estimate even when shooter is missin
     g.SinglePlayer.Client:OnHit(h)
     g:wait(.28)
     assert(#b.launches==1 and g:cmd("os"):find("direction jeu"))
-    near(b.launches[1].z,-1.44+4.44*7/27)
+    near(b.launches[1].z,-shotSpeed*.6)
 end)
 check("ammo consumption without callbacks needs one aligned fresh fall, never a reload, old body, wall or transfer",function()
     for _,why in ipairs({"ok","noRay","old","reload","wall","noAmmo","offAxis","transfer"}) do
@@ -2080,7 +2080,7 @@ check("ammo consumption without callbacks needs one aligned fresh fall, never a 
         local expected=why=="ok" or why=="noRay"
         assert(#b.launches==(expected and 1 or 0),why.." "..table.concat(g.messages," "))
         if expected then
-            near(b.launches[1].y,2.4)
+            near(b.launches[1].y,shotSpeed)
             assert(g:cmd("os"):find("munition estimee"))
         end
     end
@@ -2103,10 +2103,10 @@ check("when physics ignores the first launch, the retry preserves the direction 
     g:wait(.65)
     local retry=b.launches[1]
     assert(#b.launches==1 and first)
-    near(mag(first),2.4)
-    near(mag(retry),2.4)
-    near(retry.y,1.92)
-    near(retry.z,-1.44)
+    near(mag(first),shotSpeed)
+    near(mag(retry),shotSpeed)
+    near(retry.y,shotSpeed*.8)
+    near(retry.z,-shotSpeed*.6)
 end)
 check("a delayed direction replaces a pending sight-line estimate without stacking launches",function()
     local g,b=rangedScene()
@@ -2121,7 +2121,7 @@ check("a delayed direction replaces a pending sight-line estimate without stacki
     g.SinglePlayer.Client:OnHit(projectile(g,b,"bolt"))
     g:wait(.18)
     assert(#b.launches==1 and g:cmd("tir"):find("direction jeu"))
-    near(b.launches[1].z,-1.44+4.44*7/27)
+    near(b.launches[1].z,-shotSpeed*.6)
 end)
 check("a different shooter or a melee hit cancels a stale fallback for the same target",function()
     for _,other in ipairs({true,false}) do
@@ -2236,7 +2236,7 @@ check("whole-body shots prefer translation with zero spin and never pile impulse
     local launches=0
     function b:SetVelocityEx(vel,angular)
         assert(mag(angular)==0)
-        near(vel.y,2.4)
+        near(vel.y,shotSpeed)
         self.velocity=vel
         launches=launches+1
         for _,point in pairs(self.p) do point.y=point.y+.25 end
@@ -2285,7 +2285,7 @@ check("a missing global binding spreads a single bounded shot budget across the 
     end
     g.SinglePlayer.Client:OnHit(projectile(g,b,"bullet"))
     g:wait(.75)
-    assert(total>0 and total<=80*2.4)
+    assert(total>0 and total<=80*shotSpeed)
     for _,i in ipairs({0,1,4,5,8,11,12,15}) do assert(parts[i]==1,i) end
 end)
 check("an interrupted native reaction also releases the first pose while an already-native ragdoll is untouched",function()
@@ -2306,7 +2306,7 @@ end)
 check("lift defaults to 3, accepts fractions, rejects invalid levels and resets",function()
     local g=world()
     local original=g:cmd("export")
-    assert(original:match("levee=3 projectile=2$"))
+    assert(original:match("levee=3 levee_poing=3 levee_projectile=0 projectile=4$"))
     g:cmd("params")
     assert(table.concat(g.messages," "):find("levee=3 [0..3]",1,true))
     g.FedhoriaKCD.set("levee","1,25")
@@ -2354,13 +2354,13 @@ check("both fists lift once per contact and changing lift cannot re-arm an overl
         local key=side.."HandMiddle1"
         function b:GetVelocity() return self.launches[1] or z end
         fatalContact(g,b)
-        g.FedhoriaKCD.set("levee",1)
+        g.FedhoriaKCD.set("levee_poing",1)
         pose[key].x=pose[key].x+.04
         g:overlapBody(0,14,pose[key])
         g:wait(.04)
         local u=assert(b.launches[1])
         near(u.x,2.25) near(u.z,1)
-        g.FedhoriaKCD.set("levee",3)
+        g.FedhoriaKCD.set("levee_poing",3)
         g:wait(.64)
         pose[key].x=pose[key].x+.04
         g:wait(.03)
@@ -2387,11 +2387,11 @@ check("lift applies to shots and excludes movable objects, live actors and disab
     local g=world()
     local b=g:npc(2)
     fatalContact(g,b)
-    g.FedhoriaKCD.set("levee",3)
+    g.FedhoriaKCD.set("levee_projectile",3)
     g.SinglePlayer.Client:OnHit(projectile(g,b,"arrow"))
     g:wait(.08)
-    near(b.launches[1].y,1.92)
-    near(b.launches[1].z,-1.44+4.44*7/27)
+    near(b.launches[1].y,shotSpeed*.8)
+    near(b.launches[1].z,-shotSpeed*.6+(3+shotSpeed*.6)*7/27)
     for _,why in ipairs({"force","contact","live","crate"}) do
         local w,e,body=scene()
         w.FedhoriaKCD.set("levee",2)
@@ -2544,6 +2544,7 @@ check("a head shot or cut retries only the missing component and measures the pe
             b.SetVelocityEx=shot and first or retry
             fatalContact(g,b)
             if shot then
+                g.FedhoriaKCD.set("levee_projectile",3)
                 local h=projectile(g,b,"arrow")
                 h.dir,h.pos,h.ipart=front,b.p.head,3
                 g.SinglePlayer.Client:OnHit(h)
@@ -2554,7 +2555,7 @@ check("a head shot or cut retries only the missing component and measures the pe
             g:wait(.55)
             assert(#b.launches==1,table.concat(g.messages," "))
             if miss=="XY" then
-                near(b.velocity.y,shot and 2.4 or 2.25)
+                near(b.velocity.y,shot and shotSpeed or 2.25)
                 near(b.velocity.z,1.4)
             else
                 near(b.velocity.x,.3) near(b.velocity.y,1.2) near(b.velocity.z,3)
@@ -2580,8 +2581,8 @@ check("delayed bow impulse waits for physics and retains the headshot direction"
     b.profile="ragdoll"
     g:wait(.05)
     assert(#b.launches==1)
-    near(b.launches[1].y,1.92)
-    near(b.launches[1].z,-1.44)
+    near(b.launches[1].y,shotSpeed*.8)
+    near(b.launches[1].z,-shotSpeed*.6)
 end)
 
 check("a cached fatal push is cancelled if the target is picked up before 150 ms",function()
@@ -2622,7 +2623,7 @@ check("head-height bow sight line survives the fall when the feet are off axis, 
         b.p.head.z=.2
         g:wait(.22)
         assert(#b.launches==(mode=="head" and 1 or 0),mode.." "..table.concat(g.messages," "))
-        if mode=="head" then near(b.launches[1].y,2.4) near(b.launches[1].z,3) end
+        if mode=="head" then near(b.launches[1].y,shotSpeed) near(b.launches[1].z,0) end
         if other then assert(#other.launches==0) end
     end
 end)
@@ -2649,9 +2650,9 @@ check("bow with only SetVelocity retries a silent rejection despite gravity with
     g.SinglePlayer.Client:OnHit(h)
     g:wait(1.7)
     assert(#b.launches==2)
-    near(b.velocity.y,1.92)
+    near(b.velocity.y,shotSpeed*.8)
     near(b.velocity.z,-3)
-    assert(g:cmd("tir"):find("Tir x2") and g:cmd("tir"):find("Deplacement horizontal 0.40 m",1,true))
+    assert(g:cmd("tir"):find("Tir x4") and g:cmd("tir"):find("Deplacement horizontal 0.40 m",1,true))
 end)
 
 -- Isolate a measured contact from the optional skeleton fallback.
@@ -2818,12 +2819,13 @@ check("downward shots respect the same blend for native and two-point directions
         local g=world()
         local b=g:npc(2)
         fatalContact(g,b)
+        g.FedhoriaKCD.set("levee_projectile",3)
         local h=projectile(g,b,mode=="estimate" and "arrow" or mode)
         h.dir,h.pos=v(0,0,-10),v(0,0,-5)
         if mode=="estimate" then h.dir,h.pos=nil,v(0,0,-5) end
         g.SinglePlayer.Client:OnHit(h)
         g:wait(.08)
-        near(b.launches[1].z,-2.4)
+        near(b.launches[1].z,-shotSpeed)
         assert(g:cmd("tir"):find("levee 0%",1,true))
     end
 end)
@@ -2916,7 +2918,7 @@ check("first lethal translation respects delay down to zero and captures it at d
             local due=start+delay/1000
             assert(first and first>=due and first<=due+.033,tostring(mode).." "..delay.." "..tostring(first))
             assert(#b.launches==1)
-            near(b.velocity.z,3)
+            near(b.velocity.z,mode=="bow" and 0 or 3)
         end
     end
 end)
@@ -2986,7 +2988,7 @@ check("distant bow shots track live targets outside 30 m through long flights an
         assert(#b.launches==(expected and 1 or 0),mode.." "..table.concat(g.messages," "))
         if expected then
             near(b.launches[1].x,0)
-            assert(b.launches[1].y>2.39 and b.launches[1].z==3)
+            assert(b.launches[1].y>4.79 and b.launches[1].z<=0)
         end
     end
 end)
@@ -3010,8 +3012,8 @@ check("long-range OnHit uses projectile velocity or release-to-impact if the cal
         g:wait(.4)
         assert(#b.launches==1,mode.." "..table.concat(g.messages," "))
         local x=mode=="native" and -1 or (mode=="table" or mode=="entity") and 1 or 0
-        near(b.launches[1].x,x*2.4/math.sqrt(17))
-        assert(b.launches[1].y>2.3 and b.launches[1].z==3)
+        near(b.launches[1].x,x*shotSpeed/math.sqrt(17))
+        assert(b.launches[1].y>4.6 and b.launches[1].z==0)
         if x==0 then assert(g:cmd("tir"):find("2 points")) end
     end
 end)
@@ -3040,6 +3042,177 @@ check("a bow hit on a saved body moves it without assistance, aiming alone does 
     g:wait(.4)
     assert(#b.launches==1 and b.launches[1].y>2)
     near(b.launches[1].z,0)
+end)
+
+check("the six tuning controls export, validate and reset independently",function()
+    local g=world()
+    local initial=g:cmd("export")
+    for _,pair in ipairs({{"force",6},{"force_poing",7},{"projectile",8},
+        {"levee",1},{"levee_poing",2},{"levee_projectile","0,5"}}) do
+        g.FedhoriaKCD.set(pair[1],pair[2])
+    end
+    local config=g:cmd("export")
+    assert(config:find("force=6 force_poing=7 ") and config:find("levee=1 levee_poing=2 levee_projectile=0.5 projectile=8"))
+    for _,key in ipairs({"force_poing","levee_poing","levee_projectile"}) do
+        g.FedhoriaKCD.set(key,-1)
+        g.FedhoriaKCD.set(key,key=="force_poing" and 11 or 3.1)
+    end
+    assert(g:cmd("export")==config)
+    assert(g:cmd("reset")==initial)
+end)
+
+check("punches use their own gain, delay and lift even when the weapon gain changes mid-flight",function()
+    for _,gain in ipairs({0,1,6,10}) do
+        local g,e,b,pose=bareHands()
+        g.FedhoriaKCD.set("force",0)
+        g.FedhoriaKCD.set("levee",0)
+        g.FedhoriaKCD.set("force_poing",gain)
+        g.FedhoriaKCD.set("levee_poing",1.5)
+        fatalContact(g,b,150)
+        local hand=pose.RightHandMiddle1
+        hand.x=hand.x+.04
+        g:overlapBody(0,14,hand)
+        g:wait(.04)
+        g.FedhoriaKCD.set("force",10)
+        g:wait(.16)
+        assert(#b.launches==(gain==0 and 0 or 1),gain)
+        assert(#b.pushes==((gain==1 or gain==6) and 1 or 0),gain)
+        if gain>0 then
+            near(b.launches[1].x,math.max(0,(gain-2)*.75))
+            near(b.launches[1].z,1.5)
+        end
+    end
+end)
+
+check("turning off bare hands preserves a queued sword stroke and the sword lift",function()
+    local g,e,b=scene(nil,nil,true)
+    g.FedhoriaKCD.set("levee",.75)
+    fatalContact(g,b,150)
+    g:overlapBody()
+    e.base.x=e.base.x+.04
+    g:wait(.04)
+    g.FedhoriaKCD.set("force_poing",0)
+    g.FedhoriaKCD.set("levee_poing",0)
+    g:wait(.16)
+    assert(#b.launches==1)
+    near(b.launches[1].x,6)
+    near(b.launches[1].z,.75)
+end)
+
+check("each projectile family accepts independent lift and ignores weapon and fist settings",function()
+    for _,kind in ipairs({"arrow","bolt","bullet"}) do
+        for _,level in ipairs({0,.5,3}) do
+            local g=world()
+            local b=g:npc(2)
+            g.FedhoriaKCD.set("force",0)
+            g.FedhoriaKCD.set("force_poing",0)
+            g.FedhoriaKCD.set("projectile",2)
+            if level>0 then g.FedhoriaKCD.set("levee_projectile",level) end
+            fatalContact(g,b,150)
+            local h=projectile(g,b,kind)
+            h.dir=front
+            g.SinglePlayer.Client:OnHit(h)
+            g:wait(.06)
+            g.FedhoriaKCD.set("levee_projectile",1)
+            g.FedhoriaKCD.set("force_poing",6)
+            g:wait(.15)
+            assert(#b.launches==1)
+            near(b.launches[1].y,2.4)
+            near(b.launches[1].z,level)
+        end
+    end
+end)
+
+check("generic hits missing position use a distant body only with a known ranged weapon and player",function()
+    for _,weapon in ipairs({bow,crossbow,cannon,"other"}) do
+        for _,mode in ipairs({"far","near","melee","other","unknown"}) do
+            local g,i=inventory()
+            local item=i:add(weapon,1)
+            g.player.human={GetItemInHand=function() return item end}
+            local b=g:npc(2)
+            function b:GetWorldPos() return v(0,mode=="near" and 1 or 50,0) end
+            local h=projectile(g,b,mode=="melee" and "melee" or "normal")
+            h.pos,h.dir=nil,front
+            if mode=="other" then h.shooterId=4 elseif mode=="unknown" then h.shooterId=nil end
+            g.SinglePlayer.Client:OnHit(h)
+            b.dead=true
+            g:wait(.25)
+            assert(#b.launches==((mode=="far" and weapon~="other") and 1 or 0),mode)
+        end
+    end
+end)
+
+check("a bad first direction or stale projectile handle does not invalidate other trajectory data",function()
+    for _,field in ipairs({"direction","velocity","gone"}) do
+        local g,b,origin,point=distantBow(95)
+        g.SinglePlayer:OnShoot(g.player)
+        local h={target=b,pos=point,type="arrow",dir=v(0,-1,0),projectileId=31}
+        if field~="gone" then h[field]=v(3,4,0) end
+        local lookup=g.System.GetEntity
+        function g.System.GetEntity(id)
+            if id==31 then error("expired projectile") end
+            return lookup(id)
+        end
+        g.SinglePlayer.Client:OnHit(h)
+        b.dead=true
+        g:wait(.24)
+        assert(#b.launches==1)
+        near(b.launches[1].x,field=="gone" and 0 or shotSpeed*.6)
+    end
+end)
+
+check("brief target loss during ragdoll activation keeps one shot but excludes live or attached bodies",function()
+    for _,why in ipairs({"brief","long","alive","attached","class"}) do
+        local g=world()
+        local b=g:npc(2)
+        b.dead=true
+        g.SinglePlayer.Client:OnHit(projectile(g,b,"arrow"))
+        g:wait(.06)
+        g.entities[b.id]=nil
+        g:wait(why=="long" and .45 or .12)
+        if why=="alive" then b.dead=false
+        elseif why=="attached" then function b:GetParent() return g.player end
+        elseif why=="class" then b.class="NPC_Female" end
+        g.entities[b.id]=b
+        g:wait(.12)
+        assert(#b.launches==(why=="brief" and 1 or 0),why)
+    end
+end)
+
+check("a velocity echo without measured progress retries XY and reports a weak shot",function()
+    for _,moving in ipairs({true,false}) do
+        local g=world()
+        local b=g:npc(2)
+        b.dead=true
+        function b:GetCenterOfMassPos() return v(0,12,1) end
+        function b:SetVelocityEx(vel)
+            self.velocity=vel
+            if moving then for _,pt in pairs(self.p) do pt.y=pt.y+.35 end end
+        end
+        function b:SetVelocity(vel) self.launches[#self.launches+1]=vel end
+        function b:AddImpulse() end
+        local h=projectile(g,b,"arrow")
+        h.dir=front
+        g.SinglePlayer.Client:OnHit(h)
+        g:wait(1.7)
+        assert(#b.launches==(moving and 0 or 1))
+        local report=g:cmd("tir")
+        assert(report:find(moving and "avance 0.35 m" or "avance faible",1,true),report)
+    end
+end)
+
+check("the unfiltered search finds distant human subclasses when both NPC queries are empty",function()
+    local g,b=distantBow(120)
+    b.class,b.soul="CustomHuman",{}
+    g.Physics.RayWorldIntersection=nil
+    function g.System.GetEntitiesInSphereByClass() return {} end
+    function g.System.GetEntitiesInSphere(p,r) return r>30 and {b} or {} end
+    g.SinglePlayer:OnShoot(g.player)
+    g:wait(1.2)
+    b.dead=true
+    g:wait(.3)
+    assert(#b.launches==1)
+    near(b.launches[1].y,shotSpeed)
 end)
 
 print(total.." tests passed")
