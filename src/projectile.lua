@@ -154,7 +154,7 @@ local function recordShot(ctx,hero,hit,shooter,id,pos,now,source)
     if ctx.cooldown[id] then
         local flight=ctx.flights[id]
         if flight and flight.shot and flight.due and flight.estimated and dir then
-            flight.v=withLift(mul(unit(dir),1.2*flight.force),flight.lift)
+            aimShot(flight,unit(dir))
             flight.shot,flight.source,flight.estimated=kind,source.." direction jeu",false
         end
         return true

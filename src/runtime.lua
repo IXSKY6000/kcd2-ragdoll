@@ -53,7 +53,7 @@ local function onContact(context,c,magnitude,parts,t,isPlayer)
     local sensor=c.fist or string.format("boule %d/%d",c.index+1,parts)
     local info=string.format("Poussee %s | %s | x%g | demande %.2f Ns",who,sensor,cfg.force,magnitude)
     if c.motion then info=info.." | "..c.motion end
-    if c.lift then info=info.." | levee "..c.lift.." m/s" end
+    if c.lift then info=info..liftLabel(c.lift,c.blend) end
     local v,pos=c.velocity,c.point
     context.lastPush=string.format("%s | %s | partie %d | point=(%.3f,%.3f,%.3f) | v=(%.2f,%.2f,%.2f)",
         info,c.source,c.part,pos.x,pos.y,pos.z,v.x,v.y,v.z)

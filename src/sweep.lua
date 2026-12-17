@@ -64,6 +64,47 @@ local function rememberPass(p,prev,centers,dt,now)
     p.trail=trail
 end
 
+-- Only combine successive displacements of the sphere that made contact.
+-- A polearm can pivot between its ends, and each fist owns its own trail.
+local function swingVelocity(p,index,at)
+    local trail=p.trail
+    local sum,weight,distance,duration=zero,0,0,0
+    local newer,tail,endSpeed
+    for j=#trail,1,-1 do
+        local r=trail[j]
+        local age=at-r.at
+        if age>=.10 then break end
+        if age>=0 then
+            if newer and newer-r.at>.024 then break end
+            local delta=sub(r.b[index],r.a[index])
+            local travel=length(delta)
+            if travel<.2*r.dt then break end
+            -- A brief recoil can be smaller than the incoming stroke. A
+            -- sustained reversal, however, starts a new strike immediately.
+            if dot(sum,delta)<0 then
+                if tail or distance>=.055 or duration>=.045 then break end
+                tail={v=mul(sum,1/weight),distance=distance}
+                sum,weight,distance,duration=zero,0,0,0
+            end
+            if weight==0 then endSpeed=travel/r.dt end
+            local dt=math.min(r.dt,.10-age)
+            local w=dt*(1-5*age)
+            sum=add(sum,mul(delta,w/r.dt))
+            weight=weight+w
+            distance=distance+travel*dt/r.dt
+            duration=duration+dt
+            newer=r.at-r.dt
+        end
+    end
+    if tail and distance<2*tail.distance then return tail.v end
+    if weight>0 then
+        -- Preserve the contact speed during acceleration. A last-frame
+        -- slowdown may fall back to the stroke's mean speed.
+        return mul(unit(sum),math.max(endSpeed,length(sum)/weight))
+    end
+end
+
+-- Prefer the actual impact point over a faster pass by a different part.
 local function matchPass(p,point,now)
     local best
     for _,r in ipairs(p.trail or {}) do
@@ -71,31 +112,35 @@ local function matchPass(p,point,now)
             for i=0,p.parts-1 do
                 local a,b=r.a[i],r.b[i]
                 local d,u=closest(a,b,point)
-                if d<=(p.radius+.19)^2 then
-                    local v=mul(sub(b,a),1/r.dt)
-                    local speed=length(v)
-                    if speed>=.2 and (not best or speed>best.speed) then
-                        best={index=i,velocity=v,speed=speed,source="passage",point=mix(a,b,u),fist=p.fist}
-                    end
+                if d<=(p.radius+.19)^2 and (not best or d<=best.distance) and length(sub(b,a))>=.2*r.dt then
+                    best={index=i,source="passage",point=mix(a,b,u),fist=p.fist,
+                        proxy=p.id,at=r.at,distance=d}
                 end
             end
         end
     end
-    return best
+    if best then
+        best.velocity=swingVelocity(p,best.index,best.at)
+        best.speed=length(best.velocity)
+        return best
+    end
 end
 
-local function extraContacts(ctx,p,owner,centers,prev,dt,now,choices,visit)
-    local moving=false
-    for i=0,p.parts-1 do
-        if length(sub(centers[i],prev[i]))>=dt*.2 then moving=true break end
-    end
-    -- A hit can arrive just after the game has stopped the swing. Match
-    -- its reported position and owner to this sensor's current or last pass.
+local function trackSwing(p,prev,centers,dt,now)
     local last=p.recent
     if last and now-last.at>.12 then last=nil end
-    if moving then rememberPass(p,prev,centers,dt,now) end
+    for i=0,p.parts-1 do
+        if length(sub(centers[i],prev[i]))>=dt*.2 then
+            rememberPass(p,prev,centers,dt,now)
+            return true,last
+        end
+    end
+    return false,last
+end
+
+local function extraContacts(ctx,p,owner,centers,prev,now,choices,visit,moving,last)
     for id,h in pairs(ctx.hits) do
-        if h.owner==owner and not choices[id] then
+        if h.owner==owner and not choices[id] and (not h.pass or h.pass.proxy==p.id) then
             local pass=matchPass(p,h.point,now)
             if pass then visit(id,pass.index,pass.point,h.part,"OnHit",pass.velocity) end
         end
@@ -108,7 +153,7 @@ local function extraContacts(ctx,p,owner,centers,prev,dt,now,choices,visit)
                     if moving then nearJoint(ctx,p,body,prev,centers,visit) end
                     if last and ctx.falls[id] and not choices[id] then
                         nearJoint(ctx,p,body,last.a,last.b,function(_,i,point,part,source)
-                            visit(id,i,point,part,source,mul(sub(last.b[i],last.a[i]),1/last.dt))
+                            visit(id,i,point,part,source,swingVelocity(p,i,last.at))
                         end)
                     end
                 end
@@ -137,17 +182,17 @@ local function deathPass(ctx,body,now)
                 local r=p and p.recent
                 if p and (hit or cfg.force<10) then
                     local pass=matchPass(p,hit and hit.point or head,now)
-                    if pass and pass.speed>=.6 and (not best or pass.speed>best.speed) then best=pass end
+                    if pass and pass.speed>=.6 and (not best or pass.distance<best.distance) then best=pass end
                 elseif r and now>=r.at and now-r.at<=.18 then
                     for i=0,p.parts-1 do
                         local a,b=r.a[i],r.b[i]
                         local point=vec(root.x,root.y,clamp(b.z,root.z-.15,root.z+1.85))
                         local d=closest(a,b,point)
-                        local v=mul(sub(b,a),1/r.dt)
-                        local speed=length(v)
-                        if d<=(p.radius+.32)^2 and speed>=.6
+                        local v=d<=(p.radius+.32)^2 and swingVelocity(p,i,r.at)
+                        local speed=v and length(v)
+                        if speed and speed>=.6
                             and (not best or speed>best.speed) then
-                            best={index=i,velocity=v,speed=speed,source="passage"}
+                            best={index=i,velocity=v,speed=speed,source="passage",fist=p.fist}
                         end
                     end
                 end

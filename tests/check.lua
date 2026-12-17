@@ -400,7 +400,7 @@ check("positive to zero HP skips a delayed death flag within one 16 ms interval"
     assert(table.concat(game.hud," "):match("0 PV"))
     assert(table.concat(game.hud," "):match("profil ragdoll"))
     assert(table.concat(game.messages," "):match("vitesse verticale mesuree"))
-    for _,m in ipairs(game.hud) do assert(m:find("FRAMBOISE 0.25.0",1,true)) end
+    for _,m in ipairs(game.hud) do assert(m:find("MYRTILLE 0.26.0",1,true)) end
     e.dead=true
     game:wait(1.7)
     assert(e.requests==1 and game:cmd("status"):match("chutes=1 "))
@@ -503,8 +503,8 @@ check("Systems entry loads at most one controller, release word in every edition
     game.System.GetCVar=function(name) return 0 end
     game:wait(1.7)
     assert(#game.queue==1 and #game.hud==1)
-    assert(game.FedhoriaKCD.word=="FRAMBOISE")
-    local label="Fedhoria FRAMBOISE 0.25.0 "..(diagnostic and "TEST" or "Standard")
+    assert(game.FedhoriaKCD.word=="MYRTILLE")
+    local label="Fedhoria MYRTILLE 0.26.0 "..(diagnostic and "TEST" or "Standard")
     assert(game.hud[1]:find(label,1,true))
     game:cmd("status")
     assert(game.hud[2]:find(label,1,true))
@@ -2051,7 +2051,7 @@ check("a native impact beats the sight-line estimate even when shooter is missin
     g.SinglePlayer.Client:OnHit(h)
     g:wait(.28)
     assert(#b.launches==1 and g:cmd("os"):find("direction jeu"))
-    near(b.launches[1].z,3)
+    near(b.launches[1].z,-1.44+4.44*7/27)
 end)
 check("ammo consumption without callbacks needs one aligned fresh fall, never a reload, old body, wall or transfer",function()
     for _,why in ipairs({"ok","noRay","old","reload","wall","noAmmo","offAxis","transfer"}) do
@@ -2108,7 +2108,7 @@ check("a delayed direction replaces a pending sight-line estimate without stacki
     g.SinglePlayer.Client:OnHit(projectile(g,b,"bolt"))
     g:wait(.18)
     assert(#b.launches==1 and g:cmd("tir"):find("direction jeu"))
-    near(b.launches[1].z,3)
+    near(b.launches[1].z,-1.44+4.44*7/27)
 end)
 check("a different shooter or a melee hit cancels a stale fallback for the same target",function()
     for _,other in ipairs({true,false}) do
@@ -2304,7 +2304,7 @@ check("lift defaults to 3, accepts fractions, rejects invalid levels and resets"
     assert(g:cmd("export")==original)
 end)
 
-check("lift enforces a minimum world Z after scaling and preserves the lateral impulse",function()
+check("shallow cuts retain full lift and preserve horizontal impulse at all gains",function()
     for _,gain in ipairs({.5,2,5,9,10}) do
         for _,sign in ipairs({1,-1}) do
             local g,e,b=scene()
@@ -2313,7 +2313,7 @@ check("lift enforces a minimum world Z after scaling and preserves the lateral i
             b.velocity=v(.4,-.2,-.3)
             g:wait(.12)
             local p=g.proxy
-            e.base.x,e.base.z=e.base.x+.024*sign,e.base.z-.032
+            e.base.x,e.base.z=e.base.x+.04*math.sqrt(.99)*sign,e.base.z-.004
             g:overlapBody()
             g:wait(.02)
             g.FedhoriaKCD.set("levee",0)
@@ -2324,7 +2324,7 @@ check("lift enforces a minimum world Z after scaling and preserves the lateral i
                 near(vel.x,.4) near(vel.y,-.2) near(vel.z,1.25)
             else
                 local speed=6*(gain-2)/8
-                near(vel.x,speed*.6*sign) near(vel.y,0) near(vel.z,1.25)
+                near(vel.x,speed*math.sqrt(.99)*sign) near(vel.y,0) near(vel.z,1.25)
             end
             if gain<10 then
                 assert(#b.pushes==1)
@@ -2378,7 +2378,7 @@ check("lift applies to shots and excludes movable objects, live actors and disab
     g.SinglePlayer.Client:OnHit(projectile(g,b,"arrow"))
     g:wait(.27)
     near(b.launches[1].y,1.92)
-    near(b.launches[1].z,3)
+    near(b.launches[1].z,-1.44+4.44*7/27)
     for _,why in ipairs({"force","contact","live","crate"}) do
         local w,e,body=scene()
         w.FedhoriaKCD.set("levee",2)
@@ -2465,7 +2465,7 @@ check("a head joint missing from the bone list can use the actor's actual head p
     assert(#b.launches==1 and g:cmd("os"):find("squelette"))
 end)
 
-check("default thrust, side cut, descending cut and vertical strike all request lift",function()
+check("default thrust and horizontal cut lift, steep and vertical downward strikes keep their direction",function()
     for _,move in ipairs({v(0,.04,0),v(-.04,0,0),v(.024,0,-.032),v(0,0,-.04)}) do
         local g,e,b=scene()
         g:cmd("reset")
@@ -2476,11 +2476,11 @@ check("default thrust, side cut, descending cut and vertical strike all request 
         local u=assert(b.launches[1])
         near(u.x,2.25*move.x/.04)
         near(u.y,2.25*move.y/.04)
-        near(u.z,3)
+        near(u.z,move.z<0 and 2.25*move.z/.04 or 3)
         b.velocity=u
         g:wait(.5)
         assert(#b.launches==1)
-        if b.pushes[1] then assert(b.pushes[1].dir.z>=0) end
+        near(b.pushes[1].dir.z,move.z/.04)
     end
 end)
 
@@ -2568,7 +2568,7 @@ check("delayed bow impulse waits for physics and retains the headshot direction"
     g:wait(.05)
     assert(#b.launches==1)
     near(b.launches[1].y,1.92)
-    near(b.launches[1].z,3)
+    near(b.launches[1].z,-1.44+4.44*7/27)
 end)
 
 check("a cached fatal push is cancelled if the target is picked up before 150 ms",function()
@@ -2639,6 +2639,180 @@ check("bow with only SetVelocity retries a silent rejection despite gravity with
     near(b.velocity.y,1.92)
     near(b.velocity.z,-3)
     assert(g:cmd("tir"):find("Tir x2") and g:cmd("tir"):find("Deplacement horizontal 0.40 m",1,true))
+end)
+
+-- Isolate a measured contact from the optional skeleton fallback.
+local function swingScene(force)
+    local g,e,b,obj=scene()
+    g.FedhoriaKCD.set("force",force)
+    b.GetBoneNameFromTable,b.actor.GetHeadPos=nil,nil
+    e.base.z=1.5
+    return g,e,b,obj
+end
+
+check("one or two frames of recoil cannot reverse a surface hit at any melee gain",function()
+    for _,gain in ipairs({1,5,10}) do
+        for _,bounce in ipairs({.001,.012,.024}) do
+            local g,e,b=swingScene(gain)
+            g:wait(.12)
+            for i=1,3 do
+                e.base.x=e.base.x-.06
+                g:wait(.016)
+            end
+            if bounce==.024 then
+                e.base.x=e.base.x+.012
+                g:wait(.016)
+            end
+            e.base.x=e.base.x+bounce
+            g:overlapBody(11,14)
+            g:wait(gain==10 and .19 or .02)
+            if gain<10 then
+                local push=assert(b.pushes[1])
+                assert(push.part==14 and push.dir.x<-.99)
+                near(push.pos.x,e.base.x)
+            end
+            if gain>2 then near(b.launches[1].x,gain==10 and -6 or -2.25) end
+        end
+    end
+end)
+
+check("a last sideways jitter is averaged and a deliberate reverse swing wins",function()
+    for _,mode in ipairs({"jitter","reverse","pause","swap","teleport"}) do
+        local g,e,b=swingScene(5)
+        g:wait(.12)
+        for i=1,4 do e.base.x=e.base.x-.05 g:wait(.016) end
+        if mode=="reverse" then
+            for i=1,2 do e.base.x=e.base.x+.035 g:wait(.016) end
+        elseif mode=="pause" then g:wait(.08)
+        elseif mode=="swap" then e.item="another" g:wait(.05)
+        elseif mode=="teleport" then e.base.x=.7 g:wait(.016) end
+        if mode=="jitter" then e.base.y=e.base.y+.012 else e.base.x=e.base.x+.014 end
+        g:overlapBody(11,8)
+        g:wait(.02)
+        local d=assert(b.pushes[1],mode).dir
+        if mode=="jitter" then assert(d.x<-.99 and d.y>0 and d.y<.12)
+        else near(d.x,1) end
+    end
+end)
+
+check("a rotating two metre polearm retains the striking end's direction through rebound",function()
+    local g,e,b,obj=swingScene(5)
+    function obj:GetLocalBBox() return v(-.045,-.045,-.12),v(.045,.045,2) end
+    local function rotate(angle)
+        e.axis=v(math.sin(angle),math.cos(angle),0)
+        e.base=v(-e.axis.x,1-e.axis.y,1.5)
+    end
+    rotate(0)
+    local other=g:npc(4)
+    other.dead=true
+    other.GetBoneNameFromTable,other.actor.GetHeadPos=nil,nil
+    g:wait(.12)
+    for i=1,3 do rotate(-i*.06) g:wait(.016) end
+    local tip=#g.proxy.slots
+    assert(tip>=25)
+    rotate(-.17)
+    g.hits={{collider=b,partid0=tip,partid1=5},{collider=other,partid0=0,partid1=6}}
+    g:wait(.02)
+    local a,d=b.launches[1],other.launches[1]
+    assert(a.x< -2.2 and d.x>2.2)
+    near(a.x,-d.x)
+    near(a.y,-d.y)
+    assert(b.pushes[1].part==5 and other.pushes[1].part==6)
+end)
+
+check("the reported hit point wins over a faster opposite end on the same target",function()
+    local g,e,b=swingScene(5)
+    g:wait(.12)
+    e.axis=v(.15,math.sqrt(1-.15^2),0)
+    e.base.x=e.base.x-.09
+    local tip=v(e.base.x+.805*e.axis.x,.805*e.axis.y,1.5)
+    g.SinglePlayer.Client:OnHit({target=b,shooterId=e.id,type="melee",pos=tip})
+    g.hits={{collider=b,partid0=0,partid1=20},{collider=b,partid0=11,partid1=7}}
+    g:wait(.02)
+    assert(#b.pushes==1 and b.pushes[1].part==7 and b.pushes[1].dir.x>.9)
+    near(b.pushes[1].pos.x,tip.x)
+end)
+
+check("simultaneously moving hands cannot lend their trajectory to the fist making contact",function()
+    for _,side in ipairs({"Right","Left"}) do
+        local g,e,b,pose=bareHands()
+        local punch=pose[side.."HandMiddle1"]
+        local guard=pose[(side=="Right" and "Left" or "Right").."HandMiddle1"]
+        g:wait(.12)
+        for i=1,3 do
+            punch.y=punch.y+.025
+            guard.y=guard.y-.04
+            g:wait(.016)
+        end
+        punch.y=punch.y-.009
+        guard.y=guard.y-.02
+        g:overlapBody(0,14,punch)
+        g:wait(.02)
+        assert(#b.pushes==1 and #b.launches==1)
+        near(b.pushes[1].pos.y,punch.y)
+        near(b.launches[1].y,2.25)
+        near(b.launches[1].z,3)
+    end
+end)
+
+check("lift blends smoothly by angle and preserves the horizontal impulse through delayed launches",function()
+    for _,gain in ipairs({1,5,10}) do
+        for _,slope in ipairs({.2,.5,.8,1}) do
+            local g,e,b=swingScene(gain)
+            g.FedhoriaKCD.set("levee",3)
+            g:wait(.12)
+            local x=math.sqrt(1-slope*slope)
+            e.base.x,e.base.z=e.base.x+.04*x,e.base.z-.04*slope
+            g:overlapBody(11,14)
+            g:wait(.02)
+            g.FedhoriaKCD.set("levee",0)
+            if gain==10 then g:wait(.17) end
+            local fraction=slope==.2 and 1 or slope==.5 and .5 or 0
+            if gain<10 then
+                local hit=assert(b.pushes[1])
+                local strength=gain==1 and 6.25 or 12
+                near(hit.n*hit.dir.x,strength*x)
+                near(hit.n*hit.dir.z,-strength*slope*(1-fraction))
+            end
+            if gain==1 and fraction==0 then
+                assert(#b.launches==0)
+            else
+                local launch=assert(b.launches[1])
+                local speed=gain==1 and 0 or gain==5 and 2.25 or 6
+                near(launch.x,speed*x)
+                near(launch.z,3*fraction-speed*slope*(1-fraction))
+                if fraction==.5 then assert(g:cmd("os"):find("levee 50%",1,true)) end
+            end
+        end
+    end
+end)
+
+check("the blended direction drives lift even when the last frame moves upward",function()
+    local g,e,b=swingScene(5)
+    g.FedhoriaKCD.set("levee",3)
+    g:wait(.12)
+    for i=1,3 do e.base.z=e.base.z-.06 g:wait(.016) end
+    e.base.z=e.base.z+.01
+    g:overlapBody(11,14)
+    g:wait(.02)
+    near(b.launches[1].z,-2.25)
+    near(b.pushes[1].dir.z,-1)
+    assert(g:cmd("os"):find("levee 0%",1,true))
+end)
+
+check("downward shots respect the same blend for native and two-point directions",function()
+    for _,mode in ipairs({"arrow","bolt","bullet","estimate"}) do
+        local g=world()
+        local b=g:npc(2)
+        b.dead=true
+        local h=projectile(g,b,mode=="estimate" and "arrow" or mode)
+        h.dir=v(0,0,-10)
+        if mode=="estimate" then h.dir,h.pos=nil,v(0,0,-5) end
+        g.SinglePlayer.Client:OnHit(h)
+        g:wait(.28)
+        near(b.launches[1].z,-2.4)
+        assert(g:cmd("tir"):find("levee 0%",1,true))
+    end
 end)
 
 print(total.." tests passed")

@@ -14,17 +14,36 @@ local function bodyKind(e)
     if hp and hp<=0 then return "0 PV" end
 end
 
--- Preserve stronger upward attacks and the measured horizontal components.
--- Zero disables the floor completely, including on downward swings.
-local function withLift(v,lift)
-    if lift>0 then v.z=math.max(v.z,lift) end
+-- Blend the assisted Z speed back to the original one from about
+-- 12 to 53 degrees below horizontal. Use the incoming unit vector so
+-- the angle is independent of weapon speed and the force multiplier.
+local function liftBlend(direction,level)
+    if level==0 or direction.z<=-.8+1e-6 then return 0 end
+    if direction.z>=-.2-1e-6 then return 1 end
+    local t=(direction.z+.8)/.6
+    return t*t*(3-2*t)
+end
+
+local function withLift(v,level,blend)
+    if blend>0 and v.z<level then v.z=v.z+(level-v.z)*blend end
     return v
 end
 
-local function launchVelocity(c)
+local function liftLabel(level,blend)
+    if level==0 then return "" end
+    if blend>=1 then return " | levee "..level.." m/s" end
+    return string.format(" | levee %.0f%%",blend*100)
+end
+
+local function launchVelocity(c,blend)
     local gain=(cfg.force-2)/8
     if cfg.force<10 then gain=gain*clamp(c.speed/1.2,.15,1) end
-    return withLift(mul(unit(c.velocity),6*gain),cfg.levee)
+    return withLift(mul(unit(c.velocity),6*gain),cfg.levee,blend)
+end
+
+local function aimShot(s,direction)
+    s.blend=liftBlend(direction,s.lift)
+    s.v=withLift(mul(direction,1.2*s.force),s.lift,s.blend)
 end
 
 local function centerImpulse(body,v)
@@ -66,19 +85,21 @@ end
 
 local function launch(ctx,body,c,now)
     local low=cfg.force<=2
-    local v=low and vec(0,0,cfg.levee) or launchVelocity(c)
-    local s={v=v,class=body.class,force=cfg.force,lift=cfg.levee}
+    local v=low and vec(0,0,cfg.levee*c.blend) or launchVelocity(c,c.blend)
+    -- Local-only gains keep lateral drift. If the blended speed is
+    -- still downward, there is no upward component to retry.
+    local target=low and vector(optional(body,"GetVelocity"))
+    if target then
+        withLift(target,cfg.levee,c.blend)
+        v.z=clamp(target.z,0,v.z)
+    end
+    local s={v=v,class=body.class,force=cfg.force}
     beginMotion(body,s,now)
     local method
     if low then
-        -- Local-only gains keep the body's lateral drift.
-        local current=vector(optional(body,"GetVelocity"))
-        if current then
-            local target=withLift(current,cfg.levee)
-            if request(body,"SetVelocity",target) then method="SetVelocity"
-            elseif request(body,"SetVelocityEx",target,zero) then method="SetVelocityEx" end
-        end
-        if not method and centerImpulse(body,v) then method="impulsion centrale" end
+        if target and request(body,"SetVelocity",target) then method="SetVelocity"
+        elseif target and request(body,"SetVelocityEx",target,zero) then method="SetVelocityEx"
+        elseif v.z>1e-5 and centerImpulse(body,v) then method="impulsion centrale" end
     else
         method=propel(body,v)
     end
@@ -178,9 +199,15 @@ local function queueProjection(ctx,body,c,now)
     local start=ctx.falls[body.id] or now
     -- A shot uses a unit direction, never the incoming speed or range.
     local power=c.shot and cfg.projectile or cfg.force
-    local velocity=c.shot and withLift(mul(c.direction,1.2*power),cfg.levee) or launchVelocity(c)
-    ctx.flights[body.id]={at=now,due=start+.15,v=velocity,
-        class=body.class,force=power,lift=cfg.levee,index=c.index,shot=c.shot,estimated=c.estimated,source=c.source,stage=3}
+    local s={at=now,due=start+.15,class=body.class,force=power,lift=cfg.levee,
+        index=c.index,fist=c.fist,shot=c.shot,estimated=c.estimated,source=c.source,stage=3}
+    if c.shot then
+        aimShot(s,c.direction)
+    else
+        s.blend=liftBlend(unit(c.velocity),s.lift)
+        s.v=launchVelocity(c,s.blend)
+    end
+    ctx.flights[body.id]=s
     ctx.cooldown[body.id]=now+.55
 end
 
@@ -258,12 +285,13 @@ local function followLaunch(ctx,id,s,now)
         else
             if s.force==10 then method=project(body,s.v,s.lift)
             else method=propel(body,s.v) end
-            ctx.lastPush=string.format("Vecteur 3D | boule %d | %s | %s | x%g",
-                s.index+1,s.source,method or "indisponible",s.force)
+            local sensor=s.fist or ("boule "..(s.index+1))
+            ctx.lastPush=string.format("Vecteur 3D | %s | %s | %s | x%g",
+                sensor,s.source,method or "indisponible",s.force)
         end
         if method=="SetVelocity" or method=="SetVelocityEx" then s.stage=1 end
         ctx.lastPush=ctx.lastPush..string.format(" | demande (%.2f,%.2f,%.2f) m/s",s.v.x,s.v.y,s.v.z)
-        if s.lift>0 then ctx.lastPush=ctx.lastPush.." | levee "..s.lift.." m/s" end
+        ctx.lastPush=ctx.lastPush..liftLabel(s.lift,s.blend)
         if s.shot then
             s.summary=ctx.lastPush
             ctx.lastShot=s.summary

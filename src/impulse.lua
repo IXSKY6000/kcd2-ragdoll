@@ -73,7 +73,9 @@ local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
     local strong=kind~="objet" and cfg.force>2
     if strong then magnitude=math.min(magnitude,12) end
     ctx.cooldown[id]=now+(strong and .40 or .12)
-    local lift=kind~="objet" and cfg.levee>0
+    local direction=unit(c.velocity)
+    c.blend=kind~="objet" and liftBlend(direction,cfg.levee) or 0
+    local lift=c.blend>0
     if body.AddImpulse or strong or lift then request(body,"AwakePhysics",1) end
     local launched,pending
     if strong and ctx.falls[id] and now<ctx.falls[id]+.15 then
@@ -82,13 +84,11 @@ local function applyPush(ctx,body,c,kind,mass,parts,now,onContact,isPlayer)
         pending=true
     elseif strong or lift then
         launched=launch(ctx,body,c,now)
-        if launched and lift then c.lift=cfg.levee end
+        if launched then c.lift=cfg.levee end
     end
-    local direction=unit(c.velocity)
     if lift and direction.z<0 then
-        -- Keep the lateral impulse at the hit point without driving a
-        -- descending cut back into the floor or amplifying its XY force.
-        direction=vec(direction.x,direction.y,0)
+        -- Reduce only the downward component, preserving lateral force.
+        direction=vec(direction.x,direction.y,direction.z*(1-c.blend))
         magnitude=magnitude*length(direction)
         direction=unit(direction)
     end
@@ -113,6 +113,12 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
             length(sub(centers[p.parts-1],prev[p.parts-1])))
         valid=distance<=math.min(1.05,dt*32)
     end
+    local moving,last
+    if valid and cfg.force>0 then
+        moving,last=trackSwing(p,prev,centers,dt,now)
+    else
+        p.recent,p.trail=nil,nil
+    end
     local touched,choices,latched={},{},{}
     local function consider(id,index,point,part,source,measured)
         if not id or id==owner or id==item or id==p.id then return end
@@ -127,12 +133,27 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
             return
         end
         if not index or not point or dot(point,point)==0 then return end
-        local velocity=measured or mul(sub(centers[index],prev[index]),1/dt)
+        local velocity=measured or (moving and swingVelocity(p,index,now))
+        -- A sub-threshold bounce may be the first reported surface
+        -- contact. Require a real reversal, never a stationary overlap.
+        if not velocity and source=="surface" and last and now-last.at<=.04 then
+            local incoming=swingVelocity(p,index,last.at)
+            if incoming and dot(sub(centers[index],prev[index]),incoming)<-1e-6 then velocity=incoming end
+        end
+        if not velocity then return end
         local speed=length(velocity)
         if speed<0.2 then return end
         local old=choices[id]
-        if old and (old.source=="surface" and source=="trajet" or old.speed>=speed) then return end
-        choices[id]={index=index,point=point,part=partNumber(part) or -1,velocity=velocity,speed=speed,source=source}
+        local hit=ctx.hits[id]
+        local distance=hit and hit.owner==owner and length(sub(point,hit.point))
+        if old then
+            if old.source=="surface" and source=="trajet" then return end
+            if distance and math.abs(distance-old.distance)>.01 then
+                if distance>old.distance then return end
+            elseif old.speed>=speed then return end
+        end
+        choices[id]={index=index,point=point,part=partNumber(part) or -1,velocity=velocity,
+            speed=speed,source=source,distance=distance}
     end
 
     ctx.probes=ctx.probes+1
@@ -163,9 +184,7 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
         end
     end
     if valid and cfg.force>2 then
-        extraContacts(ctx,p,owner,centers,prev,dt,now,choices,consider)
-    else
-        p.recent,p.trail=nil,nil
+        extraContacts(ctx,p,owner,centers,prev,now,choices,consider,moving,last)
     end
     -- One entry per body. A single contact patch may span several slots
     -- and generate many records, even on a stationary object.
@@ -175,9 +194,9 @@ local function sense(ctx,p,e,holder,item,centers,now,onContact,isPlayer)
         local body=System.GetEntity(id)
         local kind,mass=targetKind(body)
         local hit=ctx.hits[id]
-        if ctx.falls[id] and hit and hit.owner==owner and hit.pass and hit.pass.speed>c.speed then
-            c=hit.pass
-            c.part=partNumber(hit.part) or -1
+        local pass=hit and hit.pass
+        if ctx.falls[id] and pass and pass.proxy==p.id and pass.index==c.index and pass.speed>c.speed then
+            c.velocity,c.speed=pass.velocity,pass.speed
         end
         if p.fist then
             c.fist=p.fist
